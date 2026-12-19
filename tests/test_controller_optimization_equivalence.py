@@ -440,6 +440,9 @@ def test_transition_embedding_cache_namespace_and_rollback(tmp_path: Path) -> No
     p1 = _CountingHash()
     estimate_frontier_kde_state([n_a], cache=cache, provider=p1, expected_dimension=8, graph_k=2)
     assert p1.calls >= 1
+    assert cache.transition_db_path.exists()
+    # Semantic JSON cache stays free of transition embeddings.
+    assert cache.data["vectors"] == {}
 
     # Simulated restart: clear in-memory atlas cache and reopen FileDTECache.
     _ATLAS_CACHE.clear()
@@ -449,26 +452,45 @@ def test_transition_embedding_cache_namespace_and_rollback(tmp_path: Path) -> No
     assert p2.calls == 0
     assert p2.texts == 0
 
+    # Legacy JSON fallback: transition vector written directly into JSON is still readable.
+    from dte_backend.cache import transition_embedding_cache_key
+
+    trans_ns = EmbeddingCacheNamespace("hash", "hash-v1", 8, "transition-embedding-v1")
+    legacy_node = _make_node("legacy", "legacy json method", claim="legacy")
+    legacy_key = transition_embedding_cache_key(canonical_transition_text(legacy_node), namespace=trans_ns)
+    legacy_cache_path = tmp_path / "legacy.json"
+    legacy_cache = FileDTECache(legacy_cache_path)
+    legacy_cache.data["vectors"][legacy_key] = [0.25] * 8
+    legacy_cache.save()
+    reopened_legacy = FileDTECache(legacy_cache_path)
+    assert reopened_legacy.get_transition_embedding(
+        canonical_transition_text(legacy_node), namespace=trans_ns
+    ) == [0.25] * 8
+
     # Semantic namespace never collides with transition namespace.
     sem_ns = EmbeddingCacheNamespace("hash", "hash-v1", 8, "embedding-v1")
-    trans_ns = EmbeddingCacheNamespace("hash", "hash-v1", 8, "transition-embedding-v1")
     cache2.set_embedding(n_a, [2.0] * 8, namespace=sem_ns)
     assert cache2.get_transition_embedding(canonical_transition_text(n_a), namespace=trans_ns) != [2.0] * 8
 
-    # Rollback on cache save failure leaves cache file untouched.
+    # Rollback on SQLite write failure leaves both JSON and SQLite files untouched.
     _ATLAS_CACHE.clear()
-    before_bytes = cache_path.read_bytes()
+    before_json = cache_path.read_bytes()
+    before_db = cache.transition_db_path.read_bytes()
     failing_cache = FileDTECache(cache_path)
 
-    def boom() -> None:
+    def boom(_entries, namespace=None) -> None:
+        failing_cache.transition_db_path.write_bytes(b"corrupted-partial-write")
         raise OSError("disk full")
 
-    failing_cache.save = boom  # type: ignore[method-assign]
+    failing_cache.set_transition_embeddings = boom  # type: ignore[method-assign]
     n_new = _make_node("new", "brand new uncached method", claim="new")
     n_new.local_embedding = [1.0] + [0.0] * 7
     with pytest.raises(OSError, match="disk full"):
-        estimate_frontier_kde_state([n_new], cache=failing_cache, provider=_CountingHash(), expected_dimension=8, graph_k=2)
-    assert cache_path.read_bytes() == before_bytes
+        estimate_frontier_kde_state(
+            [n_new], cache=failing_cache, provider=_CountingHash(), expected_dimension=8, graph_k=2
+        )
+    assert cache_path.read_bytes() == before_json
+    assert cache.transition_db_path.read_bytes() == before_db
 
 
 def test_score_frontier_single_embed_and_single_weight_call(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -497,8 +519,114 @@ def test_score_frontier_single_embed_and_single_weight_call(monkeypatch: pytest.
         weight_calls += 1
         return orig_weights(*args, **kwargs)
 
-    monkeypatch.setattr(controller_state_mod, "_query_reference_weights_normalized", counting_weights)
+    monkeypatch.setattr(
+        "dte_backend.controller_atlas._query_reference_weights_normalized",
+        counting_weights,
+    )
     provider.calls.clear()
     score_frontier(graph_nodes=graph, live_nodes=nodes, atlas=atlas, provider=provider)
     assert len(provider.calls) == 1
     assert weight_calls == 1
+    # Repeating with warm query cache skips _query_reference_weights_normalized entirely.
+    score_frontier(graph_nodes=graph, live_nodes=nodes, atlas=atlas, provider=provider)
+    assert weight_calls == 1
+
+
+def test_safeguarded_newton_entropy_solver_accuracy_and_errors() -> None:
+    from dte_backend.space_distribution import boltzmann_distribution, entropy_of_density
+
+    rng = np.random.default_rng(11)
+    for scale in (1e-3, 1.0, 1e3):
+        radii = np.sort(rng.uniform(0.0, scale, size=64))
+        radii[0] = 0.0
+        volumes = rng.uniform(0.2, 5.0, size=64)
+        volumes = len(volumes) * volumes / np.sum(volumes)
+        cold_floor = float(np.log(volumes[0]))
+        max_ent = float(np.log(np.sum(volumes)))
+        for frac in (0.01, 0.1, 0.3, 0.6, 0.9, 0.999):
+            target = cold_floor + frac * (max_ent - cold_floor)
+            temp = temperature_for_entropy(radii, volumes, target)
+            probs = boltzmann_distribution(radii, temp, volumes)
+            achieved = entropy_of_density(probs, volumes)
+            assert abs(achieved - target) <= 1e-11
+
+    with pytest.raises(ValueError, match="below the cold-limit"):
+        temperature_for_entropy(np.asarray([0.0, 1.0]), np.asarray([10.0, 1.0]), -5.0)
+    with pytest.raises(ValueError, match="exceeds the local phase-space maximum"):
+        temperature_for_entropy(np.asarray([0.0, 1.0]), np.asarray([1.0, 1.0]), 5.0)
+
+
+def test_floyd_warshall_matches_dijkstra_and_rejects_disconnected() -> None:
+    from dte_backend.space_geometry import _dijkstra_adj
+
+    rng = np.random.default_rng(23)
+    emb = rng.standard_normal((60, 16))
+    emb /= np.linalg.norm(emb, axis=1, keepdims=True)
+    graph = symmetric_knn_graph(emb, k=3)
+    fw = all_pairs_geodesic_distances(emb, k=3)
+    finite_adj = np.isfinite(graph)
+    adj = [
+        [(int(v), float(graph[u, v])) for v in np.flatnonzero(finite_adj[u]) if int(v) != u]
+        for u in range(len(graph))
+    ]
+    dijk = np.vstack([_dijkstra_adj(adj, i) for i in range(len(graph))])
+    assert np.allclose(fw, dijk, atol=1e-13, rtol=1e-14)
+    assert np.array_equal(fw, fw.T)
+
+    # Disconnected two-cluster graph fails fast with exact ValueError message.
+    disc = np.zeros((10, 4), dtype=float)
+    disc[:5, 0] = 1.0
+    disc[:5, 1] = np.linspace(0.0, 0.05, 5)
+    disc[5:, 2] = 1.0
+    disc[5:, 3] = np.linspace(0.0, 0.05, 5)
+    with pytest.raises(ValueError, match="disconnected"):
+        all_pairs_geodesic_distances(disc, k=2)
+
+
+def test_per_atlas_query_cache_is_bounded_and_disabled_for_writable_atlas() -> None:
+    from dte_backend.controller_atlas import _MAX_QUERY_PROJECTION_CACHE, prepared_atlas_geometry
+
+    rng = np.random.default_rng(31)
+    nodes = [_make_node(f"n{i}", f"method {i}") for i in range(6)]
+    emb = rng.standard_normal((6, 8))
+    emb /= np.linalg.norm(emb, axis=1, keepdims=True)
+    provider = _make_dict_provider_for_nodes(nodes, emb)
+    atlas = freeze_reference_atlas(nodes, provider=provider, graph_k=2)
+    prep = prepared_atlas_geometry(atlas)
+    assert prep.cache_queries is True
+    extra = rng.standard_normal((_MAX_QUERY_PROJECTION_CACHE + 25, 8))
+    prep.project_queries(extra)
+    assert len(prep._query_cache) == _MAX_QUERY_PROJECTION_CACHE
+
+    manual = FrozenReferenceAtlas(
+        node_ids=tuple(n.node_id for n in nodes),
+        embeddings=emb.copy(),
+        geodesic_distances=all_pairs_geodesic_distances(emb, k=2),
+        reference_density=np.ones(6),
+        graph_k=2,
+        identity="manual",
+    )
+    assert prepared_atlas_geometry(manual).cache_queries is False
+
+
+def test_epistemic_reference_context_ignores_sqlite_transition_cache(tmp_path: Path) -> None:
+    from dte_backend.app_driver import _epistemic_reference_context, create_app_run
+    from dte_backend.models import BudgetSpec, DTERunSpec
+
+    spec = DTERunSpec(
+        problem="sqlite reserved file check",
+        goal="ensure sqlite sidecar is not treated as artifact",
+        budget=BudgetSpec(max_iterations=1),
+        embedding_provider="hash",
+        embedding_dimension=8,
+    )
+    run_dir = tmp_path / "run"
+    state = create_app_run(run_dir, spec, [_make_node("seed", "seed method")])
+    (run_dir / "dte_cache.transitions.sqlite3").write_bytes(b"sqlite")
+    (run_dir / "dte_cache.transitions.sqlite3-wal").write_bytes(b"wal")
+    (run_dir / "dte_cache.transitions.sqlite3-shm").write_bytes(b"shm")
+    (run_dir / "research_note.md").write_text("ok", encoding="utf-8")
+
+    ctx = _epistemic_reference_context(run_dir, state)
+    assert "research_note.md" in ctx.artifact_paths
+    assert not any(p.startswith("dte_cache.transitions.sqlite3") for p in ctx.artifact_paths)

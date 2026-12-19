@@ -13,7 +13,7 @@ reformatted between runs.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 import hashlib
 import json
@@ -108,6 +108,18 @@ class DTECache:
             return None
         self.stats.embedding_hits += 1
         return list(value)
+
+    def get_transition_embeddings(
+        self,
+        canonical_texts: Sequence[str],
+        namespace: EmbeddingCacheNamespace = DEFAULT_EMBEDDING_NAMESPACE,
+    ) -> dict[str, list[float]]:
+        found: dict[str, list[float]] = {}
+        for canonical_text in canonical_texts:
+            vec = self.get_transition_embedding(canonical_text, namespace=namespace)
+            if vec is not None:
+                found[canonical_text] = vec
+        return found
 
     def set_transition_embeddings(
         self,

@@ -85,21 +85,41 @@ def _dijkstra(graph: np.ndarray, source: int) -> np.ndarray:
     return _dijkstra_adj(adj, source)
 
 
+def _is_connected_from_zero(finite_adj: np.ndarray) -> bool:
+    n = len(finite_adj)
+    visited = [False] * n
+    visited[0] = True
+    stack = [0]
+    visited_count = 1
+    while stack:
+        u = stack.pop()
+        for raw_v in np.flatnonzero(finite_adj[u]):
+            v = int(raw_v)
+            if not visited[v]:
+                visited[v] = True
+                visited_count += 1
+                stack.append(v)
+    return visited_count == n
+
+
 def _all_pairs_geodesic_from_graph(graph: np.ndarray) -> np.ndarray:
     n = len(graph)
-    adj: list[list[tuple[int, float]]] = [
-        [(int(v), float(graph[u, v])) for v in np.flatnonzero(np.isfinite(graph[u])) if int(v) != u]
-        for u in range(n)
-    ]
+    finite_adj = np.isfinite(graph)
     # Because the graph is symmetric, checking reachability from vertex 0
-    # detects disconnection in one Dijkstra pass instead of N passes.
-    first = _dijkstra_adj(adj, 0)
-    if not np.isfinite(first).all():
+    # detects disconnection in one O(N + E) pass before any APSP work.
+    if not _is_connected_from_zero(finite_adj):
         raise ValueError("kNN graph is disconnected; increase k or use one connected atlas")
-    rows = [first]
-    for i in range(1, n):
-        rows.append(_dijkstra_adj(adj, i))
-    geodesic = np.vstack(rows)
+
+    if n <= 512:
+        geodesic = np.array(graph, dtype=np.float64, copy=True)
+        for k in range(n):
+            np.minimum(geodesic, geodesic[:, k : k + 1] + geodesic[k : k + 1, :], out=geodesic)
+    else:
+        adj: list[list[tuple[int, float]]] = [
+            [(int(v), float(graph[u, v])) for v in np.flatnonzero(finite_adj[u]) if int(v) != u]
+            for u in range(n)
+        ]
+        geodesic = np.vstack([_dijkstra_adj(adj, i) for i in range(n)])
     if not np.isfinite(geodesic).all():
         raise ValueError("kNN graph is disconnected; increase k or use one connected atlas")
     return geodesic

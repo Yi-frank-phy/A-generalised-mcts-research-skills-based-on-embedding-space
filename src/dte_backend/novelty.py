@@ -127,16 +127,32 @@ class _CachedTransitionProvider:
         unique_texts = list(dict.fromkeys(texts))
         resolved: dict[str, list[float]] = {}
         missing: list[str] = []
-        for text in unique_texts:
-            cached = self._cache.get_transition_embedding(text, namespace=self._namespace)
-            if cached is not None:
-                resolved[text] = _validated_vector(
-                    cached,
-                    expected_dimension=self.dim,
-                    source="cached transition",
-                )
-            else:
-                missing.append(text)
+        if hasattr(self._cache, "get_transition_embeddings"):
+            cached_map = self._cache.get_transition_embeddings(
+                unique_texts,
+                namespace=self._namespace,
+            )
+            for text in unique_texts:
+                cached = cached_map.get(text)
+                if cached is not None:
+                    resolved[text] = _validated_vector(
+                        cached,
+                        expected_dimension=self.dim,
+                        source="cached transition",
+                    )
+                else:
+                    missing.append(text)
+        else:
+            for text in unique_texts:
+                cached = self._cache.get_transition_embedding(text, namespace=self._namespace)
+                if cached is not None:
+                    resolved[text] = _validated_vector(
+                        cached,
+                        expected_dimension=self.dim,
+                        source="cached transition",
+                    )
+                else:
+                    missing.append(text)
 
         if missing:
             raw = self._provider.embed_texts(missing)
@@ -157,6 +173,10 @@ class _CachedTransitionProvider:
             path = Path(raw_path) if raw_path is not None else None
             existed = bool(path is not None and path.exists())
             contents = path.read_bytes() if existed and path is not None else None
+            raw_db_path = getattr(self._cache, "transition_db_path", None)
+            db_path = Path(raw_db_path) if raw_db_path is not None else None
+            db_existed = bool(db_path is not None and db_path.exists())
+            db_contents = db_path.read_bytes() if db_existed and db_path is not None else None
             try:
                 self._cache.set_transition_embeddings(new_entries, namespace=self._namespace)
             except Exception:
@@ -168,6 +188,12 @@ class _CachedTransitionProvider:
                         path.write_bytes(contents)
                     elif path.exists():
                         path.unlink()
+                if db_path is not None:
+                    if db_existed:
+                        assert db_contents is not None
+                        db_path.write_bytes(db_contents)
+                    elif db_path.exists():
+                        db_path.unlink()
                 raise
 
         return [list(resolved[text]) for text in texts]

@@ -7,15 +7,12 @@ import numpy as np
 from .controller_atlas import FrozenReferenceAtlas, prepared_atlas_geometry
 from .controller_value import (
     _collect_valid_history_edges,
-    _proper_volume_values_from_weights,
+    _edge_proper_volume_returns,
+    _proper_volume_values_from_sparse,
 )
 from .models import SearchNode
 from .space_distribution import _node_reward_sd_from_volumes
-from .space_geometry import (
-    _linf_distance_matrix,
-    _normalized,
-    _query_reference_weights_normalized,
-)
+from .space_geometry import _linf_distance_matrix
 from .transition_state import (
     canonical_transition_text,
     embed_transition_nodes,
@@ -90,31 +87,20 @@ def score_frontier(
     edge_pairs = [(intern(parent), intern(child)) for parent, child in edges]
 
     unique_embeddings = embed_transition_nodes(unique_nodes, provider)
-    unique_norm = _normalized(unique_embeddings, "query_embeddings")
-    if unique_norm.shape[1] != prepared.normalized_embeddings.shape[1]:
-        raise ValueError("query and reference embeddings must have the same dimension")
-    unique_weights = _query_reference_weights_normalized(
-        unique_norm,
-        prepared.normalized_embeddings,
-        neighbor_count=prepared.interpolation_neighbors,
-    )
-    unique_profiles = np.asarray(unique_weights @ prepared.geodesic_distances, dtype=float)
+    unique_sparse, unique_profiles = prepared.project_queries(unique_embeddings)
 
     live_embeddings = unique_embeddings[live_indices]
-    live_weights = unique_weights[live_indices]
+    live_sparse = [unique_sparse[i] for i in live_indices]
     live_profiles = unique_profiles[live_indices]
 
     if not edge_pairs:
         realized = np.asarray([], dtype=float)
         values = np.zeros(len(live_nodes), dtype=float)
     else:
-        realized = np.zeros(len(edge_pairs), dtype=float)
-        grouped: dict[int, list[tuple[int, int]]] = {}
         parent_col_by_idx: dict[int, int] = {}
         unique_hist_parent_indices: list[int] = []
         edge_to_unique_parent_col: list[int] = []
-        for edge_idx, (p_idx, c_idx) in enumerate(edge_pairs):
-            grouped.setdefault(p_idx, []).append((edge_idx, c_idx))
+        for p_idx, _c_idx in edge_pairs:
             col = parent_col_by_idx.get(p_idx)
             if col is None:
                 col = len(unique_hist_parent_indices)
@@ -122,18 +108,10 @@ def score_frontier(
                 unique_hist_parent_indices.append(p_idx)
             edge_to_unique_parent_col.append(col)
 
-        for p_idx, items in grouped.items():
-            c_idxs = [c_idx for _, c_idx in items]
-            radii_pc = _linf_distance_matrix(unique_profiles[[p_idx]], unique_profiles[c_idxs])
-            vals_pc = _proper_volume_values_from_weights(
-                unique_weights[[p_idx]], radii_pc, prepared
-            )[0]
-            for local_pos, (edge_idx, _) in enumerate(items):
-                realized[edge_idx] = float(vals_pc[local_pos])
-
+        realized = _edge_proper_volume_returns(unique_sparse, unique_profiles, edge_pairs, prepared)
         unique_parent_profiles = unique_profiles[unique_hist_parent_indices]
         unique_radii_lh = _linf_distance_matrix(live_profiles, unique_parent_profiles)
-        unique_dist_lh = _proper_volume_values_from_weights(live_weights, unique_radii_lh, prepared)
+        unique_dist_lh = _proper_volume_values_from_sparse(live_sparse, unique_radii_lh, prepared)
         distance_lh = unique_dist_lh[:, edge_to_unique_parent_col]
         reg_weights = np.exp(-distance_lh / scale)
         mass = np.sum(reg_weights, axis=1)
@@ -145,7 +123,7 @@ def score_frontier(
         )
 
     live_move_radii = _linf_distance_matrix(live_profiles, live_profiles)
-    live_distance = _proper_volume_values_from_weights(live_weights, live_move_radii, prepared)
+    live_distance = _proper_volume_values_from_sparse(live_sparse, live_move_radii, prepared)
     np.fill_diagonal(live_distance, 0.0)
     occupancy = np.clip(
         np.mean(np.exp(-live_distance / scale), axis=1),
@@ -153,7 +131,7 @@ def score_frontier(
         1.0,
     )
     radii = live_profiles
-    reward_values = _proper_volume_values_from_weights(live_weights, radii, prepared)
+    reward_values = _proper_volume_values_from_sparse(live_sparse, radii, prepared)
     stats = [
         _node_reward_sd_from_volumes(
             radii[i],

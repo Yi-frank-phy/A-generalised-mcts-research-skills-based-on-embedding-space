@@ -47,6 +47,54 @@ def _proper_volume_values_from_weights(
     return result
 
 
+def _proper_volume_values_from_sparse(
+    sparse_weights: Sequence[tuple[np.ndarray, np.ndarray]],
+    query_radii: np.ndarray,
+    prepared: _PreparedAtlasGeometry,
+) -> np.ndarray:
+    radii = np.asarray(query_radii, dtype=float)
+    if radii.ndim != 2 or radii.shape[0] != len(sparse_weights):
+        raise ValueError("query_radii must be a 2D array with one row per source")
+    if not np.isfinite(radii).all() or np.any(radii < 0.0):
+        raise ValueError("query_radii must be finite and non-negative")
+    result = np.zeros_like(radii, dtype=float)
+    for source_index, (active_indices, active_weights) in enumerate(sparse_weights):
+        row_radii = radii[source_index]
+        for local_pos in range(len(active_indices)):
+            idx = int(active_indices[local_pos])
+            weight = float(active_weights[local_pos])
+            profile_r, profile_v = prepared.volume_profile(idx)
+            result[source_index] += weight * _evaluate_volume_profile(
+                profile_r,
+                profile_v,
+                row_radii,
+            )
+    return result
+
+
+def _edge_proper_volume_returns(
+    unique_sparse: Sequence[tuple[np.ndarray, np.ndarray]],
+    unique_profiles: np.ndarray,
+    edge_pairs: Sequence[tuple[int, int]],
+    prepared: _PreparedAtlasGeometry,
+) -> np.ndarray:
+    returns = np.zeros(len(edge_pairs), dtype=float)
+    grouped: dict[int, list[tuple[int, int]]] = {}
+    for edge_idx, (p_idx, c_idx) in enumerate(edge_pairs):
+        grouped.setdefault(p_idx, []).append((edge_idx, c_idx))
+    for p_idx, items in grouped.items():
+        c_idxs = [c_idx for _, c_idx in items]
+        radii_pc = np.max(np.abs(unique_profiles[p_idx] - unique_profiles[c_idxs]), axis=1)
+        vals_pc = _proper_volume_values_from_sparse(
+            [unique_sparse[p_idx]],
+            radii_pc[None, :],
+            prepared,
+        )[0]
+        for local_pos, (edge_idx, _) in enumerate(items):
+            returns[edge_idx] = float(vals_pc[local_pos])
+    return returns
+
+
 def _collect_valid_history_edges(
     graph_nodes: Sequence[SearchNode],
 ) -> list[tuple[SearchNode, SearchNode]]:
@@ -94,15 +142,8 @@ def proper_volume_values_for_queries(
         raise ValueError("query_radii must be finite and non-negative")
 
     prepared = prepared_atlas_geometry(atlas)
-    source_norm = _normalized(source_embeddings, "query_embeddings")
-    if source_norm.shape[1] != prepared.normalized_embeddings.shape[1]:
-        raise ValueError("query and reference embeddings must have the same dimension")
-    weights = _query_reference_weights_normalized(
-        source_norm,
-        prepared.normalized_embeddings,
-        neighbor_count=prepared.interpolation_neighbors,
-    )
-    return _proper_volume_values_from_weights(weights, radii, prepared)
+    source_sparse, _ = prepared.project_queries(source_embeddings)
+    return _proper_volume_values_from_sparse(source_sparse, radii, prepared)
 
 
 def proper_volume_distance_matrix(
@@ -112,29 +153,13 @@ def proper_volume_distance_matrix(
 ) -> np.ndarray:
     """Source-centred proper-volume displacement for arbitrary off-atlas queries."""
     prepared = prepared_atlas_geometry(atlas)
-    source_norm = _normalized(sources, "query_embeddings")
-    if source_norm.shape[1] != prepared.normalized_embeddings.shape[1]:
-        raise ValueError("query and reference embeddings must have the same dimension")
-    source_weights = _query_reference_weights_normalized(
-        source_norm,
-        prepared.normalized_embeddings,
-        neighbor_count=prepared.interpolation_neighbors,
-    )
-    source_profiles = np.asarray(source_weights @ prepared.geodesic_distances, dtype=float)
+    source_sparse, source_profiles = prepared.project_queries(sources)
     if targets is sources:
         target_profiles = source_profiles
     else:
-        target_norm = _normalized(targets, "query_embeddings")
-        if target_norm.shape[1] != prepared.normalized_embeddings.shape[1]:
-            raise ValueError("query and reference embeddings must have the same dimension")
-        target_weights = _query_reference_weights_normalized(
-            target_norm,
-            prepared.normalized_embeddings,
-            neighbor_count=prepared.interpolation_neighbors,
-        )
-        target_profiles = np.asarray(target_weights @ prepared.geodesic_distances, dtype=float)
+        _, target_profiles = prepared.project_queries(targets)
     move_radii = _linf_distance_matrix(source_profiles, target_profiles)
-    return _proper_volume_values_from_weights(source_weights, move_radii, prepared)
+    return _proper_volume_values_from_sparse(source_sparse, move_radii, prepared)
 
 
 def historical_parent_returns(
@@ -162,28 +187,9 @@ def historical_parent_returns(
 
     prepared = prepared_atlas_geometry(atlas)
     unique_embeddings = embed_transition_nodes(unique_nodes, provider)
-    unique_norm = _normalized(unique_embeddings, "query_embeddings")
-    if unique_norm.shape[1] != prepared.normalized_embeddings.shape[1]:
-        raise ValueError("query and reference embeddings must have the same dimension")
-    unique_weights = _query_reference_weights_normalized(
-        unique_norm,
-        prepared.normalized_embeddings,
-        neighbor_count=prepared.interpolation_neighbors,
-    )
-    unique_profiles = np.asarray(unique_weights @ prepared.geodesic_distances, dtype=float)
-
-    returns = np.zeros(len(edges), dtype=float)
-    grouped: dict[int, list[tuple[int, int]]] = {}
-    for edge_idx, (p_idx, c_idx) in enumerate(zip(parent_indices, child_indices)):
-        grouped.setdefault(p_idx, []).append((edge_idx, c_idx))
-    for p_idx, items in grouped.items():
-        edge_idxs = [edge_idx for edge_idx, _ in items]
-        c_idxs = [c_idx for _, c_idx in items]
-        radii = _linf_distance_matrix(unique_profiles[[p_idx]], unique_profiles[c_idxs])
-        values = _proper_volume_values_from_weights(unique_weights[[p_idx]], radii, prepared)[0]
-        for local_pos, edge_idx in enumerate(edge_idxs):
-            returns[edge_idx] = float(values[local_pos])
-
+    unique_sparse, unique_profiles = prepared.project_queries(unique_embeddings)
+    edge_pairs = list(zip(parent_indices, child_indices))
+    returns = _edge_proper_volume_returns(unique_sparse, unique_profiles, edge_pairs, prepared)
     return unique_embeddings[parent_indices], returns
 
 

@@ -4068,6 +4068,7 @@ def _epistemic_reference_context(
         relative = path.relative_to(root).as_posix()
         if (
             relative in reserved_files
+            or relative.startswith("dte_cache.transitions.sqlite3")
             or relative.startswith("episodes/")
             or relative.startswith("relations/")
             or relative.startswith("epistemic/")

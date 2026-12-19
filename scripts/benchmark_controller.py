@@ -387,11 +387,14 @@ def _measure_fn(
         tracked = {
             "query_reference_weights",
             "_query_reference_weights_normalized",
+            "project_queries",
             "embed_texts",
             "_volume_profile",
             "temperature_for_entropy",
+            "_solve_boltzmann_for_entropy",
             "proper_volume_values_for_queries",
             "_proper_volume_values_from_weights",
+            "_proper_volume_values_from_sparse",
             "score_frontier",
             "freeze_reference_atlas",
             "_dijkstra",
@@ -627,14 +630,16 @@ def _compare_arrays(ref_path: Path, cur: dict[str, np.ndarray]) -> dict[str, Any
 
 
 def _measure_provider_cache_cost(suite: dict[str, Any]) -> dict[str, Any]:
-    """Measure provider embed_texts calls with FileDTECache across 2 simulated steps."""
+    """Measure provider embed_texts calls and cache I/O across 2 simulated steps."""
     with tempfile.TemporaryDirectory(prefix="dte-bench-cache-") as tmp:
         cache_path = Path(tmp) / "cache.json"
         provider = CountingHashProvider(dim=DIM)
         _ATLAS_CACHE.clear()
         g1 = [n.model_copy(deep=True) for n in suite["g_4_8"]]
+        t0 = time.perf_counter()
         cache1 = FileDTECache(cache_path)
         estimate_frontier_kde_state(g1, cache=cache1, provider=provider, expected_dimension=DIM, graph_k=GRAPH_K)
+        t1 = time.perf_counter()
         step1_calls = provider.call_count
         step1_texts = provider.text_count
 
@@ -642,17 +647,27 @@ def _measure_provider_cache_cost(suite: dict[str, Any]) -> dict[str, Any]:
         _ATLAS_CACHE.clear()
         g2 = [n.model_copy(deep=True) for n in suite["g_one_new_child"]]
         provider2 = CountingHashProvider(dim=DIM)
+        t2 = time.perf_counter()
         cache2 = FileDTECache(cache_path)
+        t3 = time.perf_counter()
         estimate_frontier_kde_state(g2, cache=cache2, provider=provider2, expected_dimension=DIM, graph_k=GRAPH_K)
+        t4 = time.perf_counter()
         step2_calls = provider2.call_count
         step2_texts = provider2.text_count
-        cache_bytes = cache_path.stat().st_size if cache_path.exists() else 0
+        json_bytes = cache_path.stat().st_size if cache_path.exists() else 0
+        db_path = getattr(cache2, "transition_db_path", None)
+        db_bytes = db_path.stat().st_size if db_path is not None and db_path.exists() else 0
     return {
         "step1_embed_calls": step1_calls,
         "step1_embed_texts": step1_texts,
+        "step1_total_ms": float((t1 - t0) * 1000.0),
         "step2_after_1_child_embed_calls": step2_calls,
         "step2_after_1_child_embed_texts": step2_texts,
-        "file_cache_bytes": cache_bytes,
+        "step2_load_ms": float((t3 - t2) * 1000.0),
+        "step2_score_and_save_ms": float((t4 - t3) * 1000.0),
+        "json_cache_bytes": json_bytes,
+        "transition_db_bytes": db_bytes,
+        "file_cache_bytes": json_bytes + db_bytes,
     }
 
 
@@ -771,6 +786,22 @@ def main() -> None:
                 provider=provider,
                 volume_bandwidth=VOLUME_BANDWIDTH,
             ),
+        ),
+        (
+            "warm_4live_8hist_uncached_query",
+            "synthetic",
+            lambda: (
+                getattr(atlas, "_prepared_cache", None) is not None
+                and hasattr(atlas._prepared_cache, "_query_cache")
+                and atlas._prepared_cache._query_cache.clear(),
+                score_frontier(
+                    graph_nodes=suite["g_4_8"],
+                    live_nodes=suite["l_4_8"],
+                    atlas=atlas,
+                    provider=provider,
+                    volume_bandwidth=VOLUME_BANDWIDTH,
+                ),
+            )[1],
         ),
         (
             "one_new_child",

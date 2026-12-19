@@ -6,20 +6,26 @@ state defined by docs/PHYSICS.md.
 """
 
 from __future__ import annotations
+from collections import OrderedDict
 from copy import deepcopy
 import math
 from pathlib import Path
 from typing import Any, TypeAlias
+import weakref
 
 from .cache import DTECache, EmbeddingCacheNamespace
 from .context_envelope import semantic_embedding_text
-from .embedding import EmbeddingProvider, HashEmbeddingProvider
+from .embedding import EmbeddingProvider, GeminiEmbedding2Provider, HashEmbeddingProvider
 from .models import SearchNode
 from .new_controller import FrozenReferenceAtlas, FrontierControllerState, freeze_reference_atlas, score_frontier
 from .reference_atlas import combined_reference_nodes
 from .transition_state import canonical_transition_text, require_completed_transition
 
 KDEState: TypeAlias = FrontierControllerState
+
+_ATLAS_CACHE_VERSION = "continuum-atlas-v1"
+_MAX_ATLAS_CACHE_ENTRIES = 16
+
 
 def _validated_vector(value: Any, *, expected_dimension: int, source: str) -> list[float]:
     if not isinstance(value, (list, tuple)) or len(value) != expected_dimension:
@@ -99,7 +105,78 @@ def _ensure_relation_embeddings(
         node.local_embedding = list(vector)
 
 
-_ATLAS_CACHE: dict[tuple[object, ...], FrozenReferenceAtlas] = {}
+class _CachedTransitionProvider:
+    """Cache-backed wrapper for canonical completed-transition embeddings."""
+
+    def __init__(self, provider: EmbeddingProvider, cache: DTECache) -> None:
+        self._provider = provider
+        self._cache = cache
+        self.name = provider.name
+        self.model = str(getattr(provider, "model", provider.name))
+        self.dim = provider.dim
+        self._namespace = EmbeddingCacheNamespace(
+            provider=provider.name,
+            model_snapshot=self.model,
+            dimension=int(provider.dim),
+            contract_version="transition-embedding-v1",
+        )
+
+    def embed_texts(self, texts: list[str]) -> list[list[float]]:
+        if not texts:
+            return []
+        unique_texts = list(dict.fromkeys(texts))
+        resolved: dict[str, list[float]] = {}
+        missing: list[str] = []
+        for text in unique_texts:
+            cached = self._cache.get_transition_embedding(text, namespace=self._namespace)
+            if cached is not None:
+                resolved[text] = _validated_vector(
+                    cached,
+                    expected_dimension=self.dim,
+                    source="cached transition",
+                )
+            else:
+                missing.append(text)
+
+        if missing:
+            raw = self._provider.embed_texts(missing)
+            if not isinstance(raw, list) or len(raw) != len(missing):
+                raise ValueError("embedding provider returned an invalid transition batch")
+            new_entries: dict[str, list[float]] = {}
+            for text, vector in zip(missing, raw):
+                validated = _validated_vector(
+                    vector,
+                    expected_dimension=self.dim,
+                    source="provider transition",
+                )
+                resolved[text] = validated
+                new_entries[text] = list(validated)
+
+            snapshot = deepcopy(self._cache.__dict__)
+            raw_path = getattr(self._cache, "path", None)
+            path = Path(raw_path) if raw_path is not None else None
+            existed = bool(path is not None and path.exists())
+            contents = path.read_bytes() if existed and path is not None else None
+            try:
+                self._cache.set_transition_embeddings(new_entries, namespace=self._namespace)
+            except Exception:
+                self._cache.__dict__.clear()
+                self._cache.__dict__.update(deepcopy(snapshot))
+                if path is not None:
+                    if existed:
+                        assert contents is not None
+                        path.write_bytes(contents)
+                    elif path.exists():
+                        path.unlink()
+                raise
+
+        return [list(resolved[text]) for text in texts]
+
+
+_ATLAS_CACHE: OrderedDict[
+    tuple[object, ...],
+    tuple[weakref.ReferenceType[Any] | None, weakref.ReferenceType[Any] | None, FrozenReferenceAtlas],
+] = OrderedDict()
 
 
 def _provider(provider: EmbeddingProvider | None, expected_dimension: int | None) -> EmbeddingProvider:
@@ -122,24 +199,78 @@ def _reference_roots(nodes: list[SearchNode]) -> list[SearchNode]:
     return roots
 
 
+def _atlas_cache_key_and_refs(
+    roots: list[SearchNode],
+    provider: EmbeddingProvider,
+    graph_k: int,
+    cache: DTECache | None,
+) -> tuple[tuple[object, ...] | None, weakref.ReferenceType[Any] | None, weakref.ReferenceType[Any] | None]:
+    model = str(getattr(provider, "model", provider.name))
+    provider_ref: weakref.ReferenceType[Any] | None = None
+    if isinstance(provider, (HashEmbeddingProvider, GeminiEmbedding2Provider)):
+        provider_key: tuple[object, ...] = (type(provider), provider.name, model, int(provider.dim))
+    else:
+        try:
+            provider_ref = weakref.ref(provider)
+        except TypeError:
+            return None, None, None
+        provider_key = (type(provider), id(provider), provider.name, model, int(provider.dim))
+
+    cache_ref: weakref.ReferenceType[Any] | None = None
+    if cache is None:
+        cache_key: tuple[object, ...] | None = None
+    else:
+        raw_path = getattr(cache, "path", None)
+        if raw_path is not None:
+            cache_key = (type(cache), str(Path(raw_path).resolve()))
+        else:
+            try:
+                cache_ref = weakref.ref(cache)
+            except TypeError:
+                return None, None, None
+            cache_key = (type(cache), id(cache))
+
+    key: tuple[object, ...] = (
+        _ATLAS_CACHE_VERSION,
+        provider_key,
+        cache_key,
+        int(graph_k),
+        tuple((node.node_id, canonical_transition_text(node)) for node in roots),
+    )
+    return key, provider_ref, cache_ref
+
+
 def _frozen_atlas(
     roots: list[SearchNode],
     provider: EmbeddingProvider,
     graph_k: int,
+    *,
+    cache: DTECache | None = None,
+    embed_provider: EmbeddingProvider | None = None,
 ) -> FrozenReferenceAtlas:
-    key = (
-        provider.name,
-        str(getattr(provider, "model", provider.name)),
-        provider.dim,
-        int(graph_k),
-        tuple(canonical_transition_text(node) for node in roots),
-    )
-    cached = _ATLAS_CACHE.get(key)
-    if cached is not None:
-        return cached
+    key, provider_ref, cache_ref = _atlas_cache_key_and_refs(roots, provider, graph_k, cache)
+    if key is not None:
+        entry = _ATLAS_CACHE.get(key)
+        if entry is not None:
+            stored_provider_ref, stored_cache_ref, cached_atlas = entry
+            provider_alive = stored_provider_ref is None or stored_provider_ref() is provider
+            cache_alive = stored_cache_ref is None or stored_cache_ref() is cache
+            if provider_alive and cache_alive:
+                _ATLAS_CACHE.move_to_end(key)
+                return cached_atlas
+            _ATLAS_CACHE.pop(key, None)
+
     atlas_nodes = combined_reference_nodes(roots)
-    atlas = freeze_reference_atlas(atlas_nodes, provider=provider, graph_k=graph_k)
-    _ATLAS_CACHE[key] = atlas
+    atlas = freeze_reference_atlas(
+        atlas_nodes,
+        provider=embed_provider if embed_provider is not None else provider,
+        graph_k=graph_k,
+    )
+    if key is not None:
+        _ATLAS_CACHE[key] = (provider_ref, cache_ref, atlas)
+        _ATLAS_CACHE.move_to_end(key)
+        while len(_ATLAS_CACHE) > _MAX_ATLAS_CACHE_ENTRIES:
+            _ATLAS_CACHE.popitem(last=False)
     return atlas
 
 
@@ -164,12 +295,28 @@ def estimate_frontier_kde_state(
         provider=resolved_provider,
         expected_dimension=resolved_provider.dim,
     )
-    atlas = _frozen_atlas(_reference_roots(nodes), resolved_provider, graph_k)
+    use_transition_cache = (
+        cache is not None
+        and hasattr(cache, "get_transition_embedding")
+        and hasattr(cache, "set_transition_embeddings")
+    )
+    transition_provider: EmbeddingProvider = (
+        _CachedTransitionProvider(resolved_provider, cache)  # type: ignore[arg-type]
+        if use_transition_cache
+        else resolved_provider
+    )
+    atlas = _frozen_atlas(
+        _reference_roots(nodes),
+        resolved_provider,
+        graph_k,
+        cache=cache,
+        embed_provider=transition_provider,
+    )
     state = score_frontier(
         graph_nodes=nodes,
         live_nodes=frontier,
         atlas=atlas,
-        provider=resolved_provider,
+        provider=transition_provider,
         volume_bandwidth=volume_bandwidth,
     )
     for node, embedding, value, rho, sd, ucb in zip(

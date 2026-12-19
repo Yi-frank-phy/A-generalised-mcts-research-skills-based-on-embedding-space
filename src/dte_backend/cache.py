@@ -13,6 +13,7 @@ reformatted between runs.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 import hashlib
 import json
@@ -36,9 +37,9 @@ class EmbeddingCacheNamespace:
     contract_version: str
 
 
-
-
 DEFAULT_EMBEDDING_NAMESPACE = EmbeddingCacheNamespace("hash", "hash-v1", 3072, "embedding-v1")
+
+
 def embedding_cache_key(
     node: SearchNode,
     namespace: EmbeddingCacheNamespace = DEFAULT_EMBEDDING_NAMESPACE,
@@ -48,12 +49,15 @@ def embedding_cache_key(
     return _hash_payload({"namespace": asdict(namespace), "payload": semantic_embedding_payload(node)})
 
 
+def transition_embedding_cache_key(
+    canonical_text: str,
+    namespace: EmbeddingCacheNamespace = DEFAULT_EMBEDDING_NAMESPACE,
+) -> str:
+    """Hash canonical completed-transition text together with its provider contract."""
 
-
-
-
-
-
+    return _hash_payload(
+        {"namespace": asdict(namespace), "canonical_transition_text": str(canonical_text)}
+    )
 
 
 @dataclass
@@ -91,5 +95,27 @@ class DTECache:
         namespace: EmbeddingCacheNamespace = DEFAULT_EMBEDDING_NAMESPACE,
     ) -> None:
         self.embeddings[embedding_cache_key(node, namespace=namespace)] = list(embedding)
+
+    def get_transition_embedding(
+        self,
+        canonical_text: str,
+        namespace: EmbeddingCacheNamespace = DEFAULT_EMBEDDING_NAMESPACE,
+    ) -> list[float] | None:
+        key = transition_embedding_cache_key(canonical_text, namespace=namespace)
+        value = self.embeddings.get(key)
+        if value is None:
+            self.stats.embedding_misses += 1
+            return None
+        self.stats.embedding_hits += 1
+        return list(value)
+
+    def set_transition_embeddings(
+        self,
+        entries: Mapping[str, list[float]],
+        namespace: EmbeddingCacheNamespace = DEFAULT_EMBEDDING_NAMESPACE,
+    ) -> None:
+        for canonical_text, embedding in entries.items():
+            key = transition_embedding_cache_key(canonical_text, namespace=namespace)
+            self.embeddings[key] = list(embedding)
 
 

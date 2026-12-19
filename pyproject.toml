@@ -39,6 +39,7 @@ dte-backend = "dte_backend.__main__:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+include = ["dte_backend*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

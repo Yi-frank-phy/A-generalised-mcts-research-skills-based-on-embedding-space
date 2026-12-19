@@ -46,8 +46,20 @@ def temperature_for_entropy(radii: np.ndarray, volumes: np.ndarray, target_entro
     target = float(target_entropy)
     if not np.isfinite(target) or np.allclose(r, r[0]):
         raise ValueError("target entropy and radii must define a nontrivial phase space")
+
+    log_v = np.log(v)
+    r_shift = r - float(np.min(r))
+    max_entropy = float(np.log(np.sum(v)))
+
     def h(temp: float) -> float:
-        return entropy_of_density(boltzmann_distribution(r, temp, v), v)
+        logw = log_v - r_shift / temp
+        max_logw = float(np.max(logw))
+        weights = np.exp(logw - max_logw)
+        total = float(np.sum(weights))
+        probs = weights / total
+        # -sum p log(p/v) = max_logw + log(sum exp(logw - max_logw)) + E_p[r_shift] / T
+        return max_logw + float(np.log(total)) + float(np.dot(probs, r_shift)) / temp
+
     tolerance = 1e-10
     low = 1e-8
     cold = h(low)
@@ -55,12 +67,14 @@ def temperature_for_entropy(radii: np.ndarray, volumes: np.ndarray, target_entro
         raise ValueError("target_entropy is below the cold-limit entropy")
     if abs(target - cold) <= tolerance:
         return low
-    if target > np.log(np.sum(v)) + tolerance:
+    if target > max_entropy + tolerance:
         raise ValueError("target_entropy exceeds the local phase-space maximum")
     high = 1.0
-    while h(high) < target - tolerance and high < 1e16:
+    high_h = h(high)
+    while high_h < target - tolerance and high < 1e16:
         high *= 2.0
-    if h(high) < target - tolerance:
+        high_h = h(high)
+    if high_h < target - tolerance:
         raise ValueError("could not bracket target_entropy")
     for _ in range(256):
         mid = 0.5 * (low + high)
@@ -74,9 +88,9 @@ def temperature_for_entropy(radii: np.ndarray, volumes: np.ndarray, target_entro
     return float(0.5 * (low + high))
 
 
-def node_reward_sd_from_occupancy(
+def _node_reward_sd_from_volumes(
     radii: np.ndarray,
-    reference_density: np.ndarray,
+    volumes: np.ndarray,
     occupancy_fraction: float,
     *,
     reward_values: np.ndarray | None = None,
@@ -84,7 +98,6 @@ def node_reward_sd_from_occupancy(
     rho = float(occupancy_fraction)
     if not np.isfinite(rho) or not 0.0 < rho <= 1.0:
         raise ValueError("occupancy_fraction must lie in (0,1]")
-    volumes = intrinsic_cell_volumes(reference_density)
     target = float(-np.log(rho))
     temperature = temperature_for_entropy(radii, volumes, target)
     probabilities = boltzmann_distribution(radii, temperature, volumes)
@@ -109,3 +122,22 @@ def node_reward_sd_from_occupancy(
         "volume_reward_sd": reward_sd,
         "geometric_half_peak_sd": min(float(temperature * np.log(2.0)), float(np.max(radii))),
     }
+
+
+def node_reward_sd_from_occupancy(
+    radii: np.ndarray,
+    reference_density: np.ndarray,
+    occupancy_fraction: float,
+    *,
+    reward_values: np.ndarray | None = None,
+) -> dict[str, float]:
+    rho = float(occupancy_fraction)
+    if not np.isfinite(rho) or not 0.0 < rho <= 1.0:
+        raise ValueError("occupancy_fraction must lie in (0,1]")
+    volumes = intrinsic_cell_volumes(reference_density)
+    return _node_reward_sd_from_volumes(
+        radii,
+        volumes,
+        rho,
+        reward_values=reward_values,
+    )

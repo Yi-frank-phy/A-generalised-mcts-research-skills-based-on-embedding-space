@@ -1,0 +1,14 @@
+--- a/src/dte_backend/runner.py
++++ b/src/dte_backend/runner.py
+@@ -151,7 +151,10 @@
+                 stop_reason=stop_reason,
+                 forced_synthesis=forced_synthesis,
+                 run_id=run_id,
+-                execution_transitions=list(episode_graph.execution_transitions),
++                execution_transitions=[
++                    record.model_copy(deep=True)
++                    for record in episode_graph.execution_transitions
++                ],
+             )
+         )
+ 

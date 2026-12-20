@@ -1,0 +1,62 @@
+--- a/src/dte_backend/app_driver.py
++++ b/src/dte_backend/app_driver.py
+@@ -747,6 +747,21 @@
+     return snapshot.model_dump(mode="json")
+ 
+ 
++def _upgrade_initial_snapshot_in_memory(raw: dict[str, Any]) -> None:
++    """Recognize the pre-execution-history snapshot only after validating its original bytes."""
++    rows = raw.get("initial_nodes")
++    if "execution_transitions" in raw or not isinstance(rows, list) or not rows:
++        return
++    history_fields = {"executed_parent_id", "execution_parent_recorded"}
++    if any(not isinstance(row, dict) or history_fields.intersection(row) for row in rows):
++        return
++    old_digest = hashlib.sha256(canonical_json_bytes(rows)).hexdigest()
++    if raw.get("initial_nodes_hash") != old_digest:
++        raise ValueError("persisted initial node snapshot disagrees with its immutable hash")
++    nodes = [SearchNode.model_validate(row) for row in rows]
++    raw["initial_nodes_hash"] = _initial_nodes_hash(nodes)
++
++
+ def _backfill_execution_transitions_in_memory(raw: dict[str, Any]) -> None:
+     """Deterministically reconstruct execution transitions in memory for legacy states."""
+ 
+@@ -986,6 +1001,7 @@
+                 error_message="persisted legacy RunSpec disagrees with its immutable run hash",
+                 include_material_provenance_policy=False,
+             )
++        _upgrade_initial_snapshot_in_memory(raw)
+         _backfill_execution_transitions_in_memory(raw)
+     state = AppRunState.model_validate(raw)
+     _validate_loaded_state(state)
+--- a/src/dte_backend/observability.py
++++ b/src/dte_backend/observability.py
+@@ -18,7 +18,12 @@
+ from pathlib import Path
+ from typing import Any, Iterable, Mapping, get_args
+ 
+-from .app_driver import AppRunState, _upgrade_v2_state_payload, _validate_loaded_state
++from .app_driver import (
++    AppRunState,
++    _upgrade_initial_snapshot_in_memory,
++    _upgrade_v2_state_payload,
++    _validate_loaded_state,
++)
+ from .continuation import count_committed_search_nodes
+ from .episode_models import (
+     ExecutorEpisodeOutput,
+@@ -542,6 +547,13 @@
+         ).hexdigest()
+         reconstructed.append("initial_nodes_hash")
+ 
++    original_digest = payload.get("initial_nodes_hash")
++    try:
++        _upgrade_initial_snapshot_in_memory(payload)
++    except ValueError:
++        pass  # Preserve the original digest for read-only partial-state diagnostics.
++    if original_digest != payload.get("initial_nodes_hash"):
++        reconstructed.append("initial_nodes_hash:pre_execution_history")
+     reconstructed.extend(_backfill_execution_transitions_read_only(payload))
+     reconstructed.extend(_isolate_deprecated_epistemic_payloads(payload))
+ 

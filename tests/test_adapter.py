@@ -47,13 +47,38 @@ def test_validate_adapter_output_rejects_controller_owned_field_presence(field, 
         validate_adapter_output(parent, child_count=1, raw_output=raw)
 
 
+def _transition_fields(label: str) -> dict[str, str]:
+    return {
+        "retrospective_method": f"executed method for {label}",
+        "epistemic_change_kind": "new_understanding",
+        "epistemic_change": f"observed epistemic shift for {label}",
+    }
+
+
 def test_validate_adapter_output_still_accepts_legal_output():
     parent = completed_node(node_id="p", claim="parent")
-    raw = {"nodes": [{"node_id": "child", "claim": "child", "parent_ids": ["p"]}]}
+    raw = {
+        "nodes": [
+            {
+                "node_id": "child",
+                "claim": "child",
+                "parent_ids": ["p"],
+                **_transition_fields("child"),
+            }
+        ]
+    }
 
     children = validate_adapter_output(parent, child_count=1, raw_output=raw)
 
     assert [child.node_id for child in children] == ["child"]
+
+
+def test_validate_adapter_output_rejects_missing_completed_transition():
+    parent = completed_node(node_id="p", claim="parent")
+    raw = {"nodes": [{"node_id": "child", "claim": "child", "parent_ids": ["p"]}]}
+
+    with pytest.raises(ValueError, match="completed transition"):
+        validate_adapter_output(parent, child_count=1, raw_output=raw)
 
 
 @pytest.mark.parametrize(
@@ -61,18 +86,21 @@ def test_validate_adapter_output_still_accepts_legal_output():
     [
         (
             [
-                {"node_id": "child", "claim": "one", "parent_ids": ["p"]},
-                {"node_id": "child", "claim": "two", "parent_ids": ["p"]},
+                {"node_id": "child", "claim": "one", "parent_ids": ["p"], **_transition_fields("one")},
+                {"node_id": "child", "claim": "two", "parent_ids": ["p"], **_transition_fields("two")},
             ],
             "duplicate node_id",
         ),
-        ([{"node_id": "p", "claim": "collision", "parent_ids": ["p"]}], "conflicts"),
         (
-            [{"node_id": "child", "claim": "duplicate parents", "parent_ids": ["p", "p"]}],
+            [{"node_id": "p", "claim": "collision", "parent_ids": ["p"], **_transition_fields("p")}],
+            "conflicts",
+        ),
+        (
+            [{"node_id": "child", "claim": "duplicate parents", "parent_ids": ["p", "p"], **_transition_fields("dup")}],
             "duplicate parent",
         ),
         (
-            [{"node_id": "child", "claim": "self", "parent_ids": ["p", "child"]}],
+            [{"node_id": "child", "claim": "self", "parent_ids": ["p", "child"], **_transition_fields("self")}],
             "parent itself",
         ),
     ],

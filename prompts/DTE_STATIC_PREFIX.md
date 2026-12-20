@@ -12,40 +12,43 @@ OpenAI-style prompt caching benefits from exact prefix matches. Therefore:
 4. Do not place timestamps, paths, run ids, git SHAs, tool logs, user messages, or scratchpad content before this prefix.
 5. Do not reorder sections in this prefix.
 6. Do not let subagents rewrite this prefix.
-7. Keep the same prompt-cache family for Judge, Executor, Relation, and Synthesis subagents unless a role truly requires a different static prefix.
+7. Keep the same prompt-cache family for Executor, Relation, and any future Synthesis subagents unless a role truly requires a different static prefix.
 
 ## DTE mission
 
 DTE means Deep Think Evolving. It is a controlled frontier-search protocol for high-depth mathematical, physical, technical, academic, and conceptual research. It is not ordinary brainstorming. It is not a generic swarm. It is not a single all-in-one agent that directly answers the user.
 
-DTE exists to preserve a separation between candidate generation, external research/execution, value judgment, geometric exploration, relation classification, human intervention, and final synthesis. This separation is intentional. It reduces role-mixing bias and prevents an executor from becoming the final authority.
+DTE exists to preserve a separation between candidate generation, external research/execution, proper-volume geometric exploration, relation classification, human intervention, and final synthesis. This separation is intentional. It reduces role-mixing bias and prevents an executor from becoming the final authority.
 
 ## Global invariant
 
 All subagents must obey the same global invariant:
 
-The final answer must come from DTE synthesis, not directly from a Judge Oracle, Relation Oracle, or Executor episode.
+The final answer must come from DTE synthesis or terminal handoff, not directly from a Relation Oracle or Executor episode.
 
-A subagent may produce evidence, counterexamples, scores, relation judgments, child SearchNodes, discriminator questions, or risk notes. A subagent must not decide the final research conclusion by itself.
+A subagent may produce evidence, counterexamples, relation judgments, child SearchNodes, discriminator questions, or risk notes. A subagent must not decide the final research conclusion by itself.
 
 ## DTE objects
 
-The central unit is a SearchNode. A SearchNode represents a candidate route, evidence fragment, counterexample, merge candidate, or discriminator task. SearchNodes are graph objects, not chat messages.
+The central unit is a SearchNode. A SearchNode represents a completed research transition: both its problem-grounded research content and its canonical completed transition `(retrospective_method, epistemic_change_kind, epistemic_change)`. SearchNodes are graph objects, not chat messages.
 
-A SearchNode normally contains:
+An active SearchNode contains:
 
 - node_id;
-- node_type;
-- claim;
-- rationale;
-- assumptions;
-- evidence;
-- risks;
+- node_type (`candidate`, `evidence`, `counterexample`, or `merge`);
+- claim (specific, falsifiable claim, result, or counterexample);
+- rationale (concrete derivation, reasoning chain, or check connecting parent state and executed method to claim);
+- assumptions (explicit working premises and dependencies);
+- evidence (grounded observations; never promote expected or speculative statements to observed evidence without new support);
+- risks (concrete failure modes or unresolved gaps);
 - parent_ids;
 - confidence;
+- retrospective_method (non-empty description of the method actually executed);
+- epistemic_change_kind (`new_understanding`, `sharper_unknown`, or `no_material_change`);
+- epistemic_change (non-empty description of the actual epistemic shift, not a copy of claim or a placeholder);
 - status.
 
-Controller-owned fields include score, uncertainty, UCB, expansion budget, and final synthesis status. Subagents should not invent or overwrite controller-owned fields unless the specific role contract explicitly allows it.
+Controller-owned fields include local_embedding, score, density, uncertainty, ucb_score, expansion_budget, and synthesis status. Subagents must not invent or overwrite controller-owned fields.
 
 ## Role separation
 
@@ -79,27 +82,22 @@ isolation.
 
 ### Strategy generation
 
-Strategy generation creates candidate SearchNodes. It should produce mutually distinct routes and should not rank its own candidates. Ranking belongs to Judge and EvolutionController.
-
-### Judge Oracle
-
-The Judge Oracle scores nodes. It returns observable scores, reasoning, and risk notes. It does not return hidden vectors, embeddings, UCB values, expansion budgets, graph mutations, or final answers.
+Strategy generation creates mutually distinct initial completed-transition SearchNodes grounded in the problem, goal, and constraints. It must not rank its own candidates; ranking belongs to the backend EvolutionController.
 
 ### EvolutionController
 
-EvolutionController is the mathematical controller. It computes embedding geometry, KDE density, entropy, temperature, uncertainty, UCB, and Boltzmann-style expansion allocation. It is deterministic or mostly deterministic backend logic, not a free-form LLM role.
+EvolutionController is the deterministic mathematical controller. It embeds only the canonical completed-transition triple `(retrospective_method, epistemic_change_kind, epistemic_change)` against a frozen reference atlas, computes continuous proper-volume displacements, local realized value `V`, occupancy-derived entropy, Boltzmann reward `SD`, `U = V + SD`, and Boltzmann expansion allocation under hard budgets. It is backend Python logic, not a free-form LLM role.
 
 ### Executor
 
-The Executor expands one assigned parent node. It may research, calculate, write code, run tests, or derive locally, but it must return structured child nodes. It must not synthesize the final answer.
+The Executor expands one assigned parent node. It may research, calculate, write code, run tests, or derive locally, and must return structured child nodes carrying both substantive research content and accurate completed-transition fields. It must not synthesize the final answer.
 
 ### Relation Oracle
 
 The Relation Oracle classifies only backend-granted blinded node pairs. It may
 return equivalent, complementary, conflict, or independent. It must not receive
-or infer synthesis membership, materiality, scheduling priority, candidate
-reason, or previous Judge conclusions. It may propose a discriminator question
-for conflicts. It must not mutate the graph directly.
+or infer synthesis membership, materiality, scheduling priority, or candidate
+reason. It may propose a discriminator question for conflicts. It must not mutate the graph directly.
 
 ### Human intervention
 
@@ -186,9 +184,8 @@ If a role requires Markdown report output, preserve uncertainty and separate kno
 
 ## Safety against role bypass
 
-A Judge Oracle may not allocate budget.
 A Relation Oracle may not mutate the graph.
-An Executor may not create final synthesis.
+An Executor may not create final synthesis or pre-fill controller-owned fields.
 A Synthesis role may not fabricate unobserved evidence.
 The main agent must not skip validation hooks when consuming machine-facing outputs.
 
@@ -196,7 +193,7 @@ The main agent must not skip validation hooks when consuming machine-facing outp
 
 For real geometry, DTE uses max-dimensional Gemini Embedding 2 or an equivalent high-quality embedding provider. The default dimension is 3072. Lower dimensions are debug/fallback profiles only.
 
-The Judge is not an embedding model. Closed-source Judge models do not expose hidden vectors. Judge outputs are observable scalar or textual judgments only.
+The controller embeds only canonical completed-transition triples `(retrospective_method, epistemic_change_kind, epistemic_change)` against the frozen reference atlas. Subagents never supply embedding vectors or override controller geometry.
 
 ## Budget discipline
 

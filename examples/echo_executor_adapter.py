@@ -29,6 +29,9 @@ def main() -> None:
                 "risks": ["example adapter output"],
                 "parent_ids": [parent["node_id"]],
                 "confidence": 0.45,
+                "retrospective_method": f"example subprocess continuation {index + 1}",
+                "epistemic_change_kind": "sharper_unknown",
+                "epistemic_change": f"Produced example continuation {index + 1} from {parent['node_id']}.",
                 "status": "frontier",
             }
         )

@@ -1,6 +1,6 @@
 {
   "role": "executor",
-  "purpose": "Example Codex Executor subagent call. The Executor expands one parent into child SearchNodes and does not judge, allocate, or synthesize.",
+  "purpose": "Example Codex Executor subagent call. The Executor expands one parent into child SearchNodes and does not allocate, mutate graph state, or synthesize.",
   "prompt_order": [
     "prompts/DTE_STATIC_PREFIX.md",
     "prompts/executor_subagent.md",
@@ -13,15 +13,20 @@
       "node_id": "seed-direct",
       "node_type": "candidate",
       "claim": "Direct route for the protocol symmetry question",
-      "rationale": "Start from the most direct constraint formulation.",
+      "rationale": "Start from the most direct constraint formulation so implicit regularity premises become visible immediately.",
       "assumptions": [
         "The symmetry constraints are stated consistently."
       ],
       "evidence": [],
-      "risks": [],
+      "risks": [
+        "The direct formulation may leave an auxiliary invariance requirement implicit."
+      ],
       "parent_ids": [],
       "confidence": 0.55,
-      "status": "frontier"
+      "status": "frontier",
+      "retrospective_method": "direct constraint-first formulation of the protocol symmetry problem",
+      "epistemic_change_kind": "sharper_unknown",
+      "epistemic_change": "Localized consistency of the stated symmetry constraints as the prerequisite before constructing a concrete representation."
     },
     "child_count": 1,
     "iteration": 1,
@@ -50,7 +55,7 @@
         "node_id": "child-direct-1",
         "node_type": "candidate",
         "claim": "The direct route should first isolate the symmetry constraint before adding representation assumptions.",
-        "rationale": "This child preserves the parent route while making the first executable research step explicit.",
+        "rationale": "Separating the bare symmetry constraint from representation choices prevents conflating an infeasible protocol with a poor basis choice.",
         "assumptions": [
           "The symmetry constraints are stated consistently."
         ],
@@ -62,7 +67,10 @@
           "seed-direct"
         ],
         "confidence": 0.56,
-        "status": "frontier"
+        "status": "frontier",
+        "retrospective_method": "decoupling symmetry constraints from basis-representation assumptions",
+        "epistemic_change_kind": "new_understanding",
+        "epistemic_change": "Separated constraint feasibility from representation faithfulness so failures can be attributed to the protocol rather than the chosen basis."
       }
     ]
   },

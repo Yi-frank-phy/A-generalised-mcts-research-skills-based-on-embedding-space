@@ -112,7 +112,6 @@ validation:
 
 ```text
 python hooks/dte_guard.py spec examples/run_spec.json
-python hooks/dte_guard.py judge --nodes examples/frontier_nodes.json --output <judge_output.json>
 python hooks/dte_guard.py relation --nodes examples/frontier_nodes.json --output <relation_output.json>
 python hooks/dte_guard.py executor --parent <parent.json> --output <executor_output.json> --child-count <n>
 ```

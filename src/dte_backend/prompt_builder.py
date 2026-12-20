@@ -19,11 +19,10 @@ from pathlib import Path
 from typing import Any, Literal
 
 
-RoleName = Literal["judge", "relation", "executor"]
+RoleName = Literal["relation", "executor"]
 
 
 PROMPT_FILES: dict[RoleName, str] = {
-    "judge": "judge_oracle.md",
     "relation": "relation_oracle.md",
     "executor": "executor_subagent.md",
 }

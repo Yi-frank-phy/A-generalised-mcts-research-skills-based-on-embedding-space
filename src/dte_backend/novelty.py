@@ -308,6 +308,7 @@ def estimate_frontier_kde_state(
     expected_dimension: int | None = None,
     graph_k: int = 2,
     volume_bandwidth: float = 1.0,
+    reference_roots: list[SearchNode] | None = None,
 ) -> tuple[list[SearchNode], FrontierControllerState]:
     """Score live completed transitions on a frozen method-space atlas."""
 
@@ -331,8 +332,16 @@ def estimate_frontier_kde_state(
         if use_transition_cache
         else resolved_provider
     )
+    if reference_roots is None:
+        roots = _reference_roots(nodes)
+    else:
+        roots = list(reference_roots)
+        if not roots:
+            raise ValueError("new controller requires at least one initial completed transition")
+        for node in roots:
+            require_completed_transition(node)
     atlas = _frozen_atlas(
-        _reference_roots(nodes),
+        roots,
         resolved_provider,
         graph_k,
         cache=cache,

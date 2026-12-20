@@ -23,6 +23,7 @@ from .relation_models import (
     RelationPairInput,
 )
 from .telemetry import EpisodeEventLog
+from .transition_state import EXECUTOR_NODE_GENERATION_REQUIREMENTS
 
 
 class AgentEpisodeAdapter(Protocol):
@@ -72,6 +73,16 @@ def build_executor_episode_request(
         }
     }
     parent_revision = graph.node_revisions[parent.node_id]
+    merged_requirements = list(
+        dict.fromkeys(
+            [
+                *(coverage_requirements or []),
+                *EXECUTOR_NODE_GENERATION_REQUIREMENTS,
+                "submit optional epistemic_contributions only for material assumptions, evidence, challenges, counterexamples, failure modes, heuristics, or unresolved dependencies",
+                "use machine references and explicit source_type; do not claim the backend verified scientific truth",
+            ]
+        )
+    )
     request = EpisodeRequest(
         episode_id=str(uuid.uuid4()),
         attempt_id=str(uuid.uuid4()),
@@ -80,11 +91,7 @@ def build_executor_episode_request(
         input_graph_revision=graph.revision,
         selected_node_revisions={parent.node_id: parent_revision},
         objective=objective,
-        coverage_requirements=[
-            *(coverage_requirements or []),
-            "submit optional epistemic_contributions only for material assumptions, evidence, challenges, counterexamples, failure modes, heuristics, or unresolved dependencies",
-            "use machine references and explicit source_type; do not claim the backend verified scientific truth",
-        ],
+        coverage_requirements=merged_requirements,
         allowed_output_types=allowed_output_types or ["candidate", "evidence", "counterexample", "merge"],
         output_schema_version="executor-output.v1",
         native_orchestration_allowed=native_orchestration_allowed,

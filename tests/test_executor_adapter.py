@@ -169,7 +169,10 @@ def test_subprocess_executor_adapter_reads_structured_json(tmp_path):
                 "    'claim': 'child',",
                 "    'rationale': 'from subprocess',",
                 "    'parent_ids': [parent_id],",
-                "    'confidence': 0.4",
+                "    'confidence': 0.4,",
+                "    'retrospective_method': 'inline subprocess test method',",
+                "    'epistemic_change_kind': 'sharper_unknown',",
+                "    'epistemic_change': 'inline subprocess produced test child'",
                 "}]}))",
             ]
         ),

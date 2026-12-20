@@ -26,6 +26,7 @@ from .relation_models import (
     stable_relation_id,
 )
 from .telemetry import EpisodeEventLog
+from .transition_state import require_completed_transition
 
 
 CONTROLLER_OWNED_FIELDS = frozenset(
@@ -637,6 +638,12 @@ def commit_episode_result(
         uncommitted_parents = sorted(set(candidate.parent_ids) - committed_ids)
         if uncommitted_parents:
             return reject(f"child references uncommitted parent: {uncommitted_parents[0]}")
+        if not str(candidate.claim or "").strip():
+            return reject(f"child claim must be non-empty: {candidate.node_id}")
+        try:
+            require_completed_transition(candidate)  # type: ignore[arg-type]
+        except ValueError as exc:
+            return reject(str(exc))
 
     # Copy first; only the final assignments mutate the caller-visible graph.
     try:

@@ -3,7 +3,7 @@
     "node_id": "n1",
     "node_type": "candidate",
     "claim": "The protocol can be framed as a cyclic-group action on paired modular outcomes.",
-    "rationale": "This route preserves the user's intuition about mutually mod-linked readings.",
+    "rationale": "Paired modular readings are closed under cyclic shifts, so testing faithfulness of the cyclic-group representation directly checks whether the symmetry constraints hold.",
     "assumptions": [
       "The measurement basis induces a faithful cyclic representation."
     ],
@@ -16,15 +16,15 @@
     "score": 0.72,
     "uncertainty": 0.4,
     "status": "frontier",
-    "retrospective_method": "fixture method for n1",
+    "retrospective_method": "cyclic-group symmetry reformulation of paired modular outcomes",
     "epistemic_change_kind": "new_understanding",
-    "epistemic_change": "fixture epistemic change for n1"
+    "epistemic_change": "Recast the paired modular outcome constraints as a cyclic-group action, isolating basis faithfulness as the controlling requirement."
   },
   {
     "node_id": "n2",
     "node_type": "candidate",
     "claim": "The protocol should be analyzed through rank constraints before group constraints.",
-    "rationale": "Rank obstruction may rule out some communication patterns earlier.",
+    "rationale": "Rank bounds act as linear necessary conditions that can rule out infeasible communication patterns before searching for a full group action.",
     "assumptions": [
       "The relevant maps admit a stable matrix representation."
     ],
@@ -37,8 +37,8 @@
     "score": 0.61,
     "uncertainty": 0.7,
     "status": "frontier",
-    "retrospective_method": "fixture method for n2",
+    "retrospective_method": "linear rank-constraint screening prior to group analysis",
     "epistemic_change_kind": "new_understanding",
-    "epistemic_change": "fixture epistemic change for n2"
+    "epistemic_change": "Identified matrix rank bounds as an earlier necessary-condition obstruction that can prune infeasible patterns ahead of group construction."
   }
 ]

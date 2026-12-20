@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import math
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -21,9 +22,23 @@ from .embedding import get_embedding_provider
 from .entropy import EntropyState, evaluate_entropy_state
 from .expansion import expand_frontier
 from .human import HumanQuestion, maybe_create_human_question
-from .math_engine import allocate_frontier, calculate_ucb
+from .math_engine import (
+    allocate_frontier,
+    allocate_one_action_frontier,
+    boltzmann_probabilities,
+    calculate_ucb,
+    derive_selection_quantile,
+)
 from .merge import apply_equivalent_merges
-from .models import AllocationResult, DTERunSpec, ForcedSynthesisRecord, MergeProposal, SearchNode, SynthesisControlRequest
+from .models import (
+    AllocationResult,
+    DTERunSpec,
+    ExecutionTransitionRecord,
+    ForcedSynthesisRecord,
+    MergeProposal,
+    SearchNode,
+    SynthesisControlRequest,
+)
 from .novelty import estimate_frontier_kde_state
 from .role_pipeline import seed_frontier_from_roles
 from .synthesis import select_provisional_synthesis_nodes, synthesize_report
@@ -39,6 +54,13 @@ class IterationTrace:
     entropy_state: EntropyState | None = None
     continuation_gate: ContinuationGateRecord | None = None
     human_question: HumanQuestion | None = None
+    allocation_policy: str | None = None
+    atlas_identity: str | None = None
+    values: dict[str, float] = field(default_factory=dict)
+    realized_returns: dict[str, float] = field(default_factory=dict)
+    selection_probabilities: dict[str, float] = field(default_factory=dict)
+    selection_quantile: float | None = None
+    selected_parent_node_id: str | None = None
 
 
 @dataclass
@@ -52,6 +74,7 @@ class RunResult:
     stop_reason: str | None = None
     forced_synthesis: ForcedSynthesisRecord | None = None
     run_id: str = "local-run"
+    execution_transitions: list[ExecutionTransitionRecord] = field(default_factory=list)
 
 
 ControlCallback = Callable[[DTERunSpec, list[SearchNode], list[IterationTrace]], SynthesisControlRequest | None]
@@ -77,6 +100,7 @@ def run_frontier_search(
     control_path: str | Path | None = None,
     episode_event_log: EpisodeEventLog | None = None,
     run_id: str = "local-run",
+    selection_quantiles: Sequence[float] | Callable[[int], float] | None = None,
 ) -> RunResult:
     """Run the mandatory DTE loop.
 
@@ -97,6 +121,8 @@ def run_frontier_search(
         > spec.budget.max_committed_search_nodes
     ):
         raise ValueError("initial search nodes exceed max_committed_search_nodes")
+
+    initial_nodes_snapshot = [node.model_copy(deep=True) for node in nodes]
 
     traces: list[IterationTrace] = []
     cache = cache or DTECache()
@@ -125,6 +151,7 @@ def run_frontier_search(
                 stop_reason=stop_reason,
                 forced_synthesis=forced_synthesis,
                 run_id=run_id,
+                execution_transitions=list(episode_graph.execution_transitions),
             )
         )
 
@@ -174,11 +201,24 @@ def run_frontier_search(
             expected_dimension=spec.embedding_dimension,
             graph_k=spec.budget.controller_graph_k,
             volume_bandwidth=spec.budget.volume_bandwidth,
+            reference_roots=initial_nodes_snapshot,
+            execution_transitions=episode_graph.execution_transitions,
         )
         for node, uncertainty in zip(frontier, kde_state.uncertainty):
             node.uncertainty = uncertainty
 
         current_ucb_scores = [float(value) for value in kde_state.ucb_scores]
+        values_by_id = {
+            node.node_id: float(value)
+            for node, value in zip(frontier, kde_state.values)
+        }
+        realized_returns_by_id = {
+            tid: float(ret)
+            for tid, ret in zip(
+                kde_state.realized_return_transition_ids,
+                kde_state.realized_returns.tolist(),
+            )
+        }
 
         entropy_state = evaluate_entropy_state(
             spatial_entropy=kde_state.spatial_entropy,
@@ -213,6 +253,10 @@ def run_frontier_search(
                         "auto_synthesis_trigger=max_search_nodes",
                     ],
                     entropy_state=entropy_state,
+                    allocation_policy=spec.budget.allocation_policy,
+                    atlas_identity=kde_state.atlas_identity,
+                    values=values_by_id,
+                    realized_returns=realized_returns_by_id,
                 )
             )
             stop_reason = "max_search_nodes"
@@ -229,12 +273,47 @@ def run_frontier_search(
                 ),
             )
 
-        allocations = allocate_frontier(
-            nodes,
-            allocation_mass_per_iteration=spec.budget.allocation_mass_per_iteration,
-            max_children_per_iteration=effective_child_cap,
-            temperature=entropy_state.effective_temperature,
-        )
+        policy = spec.budget.allocation_policy
+        if policy == "one_action_boltzmann_v1":
+            if selection_quantiles is None:
+                quantile: float | None = derive_selection_quantile(
+                    run_id=run_id,
+                    iteration=iteration,
+                    graph_revision=episode_graph.revision,
+                )
+            elif callable(selection_quantiles):
+                quantile = float(selection_quantiles(iteration))
+            else:
+                if iteration - 1 >= len(selection_quantiles):
+                    raise ValueError(
+                        f"selection_quantiles missing entry for iteration {iteration}"
+                    )
+                quantile = float(selection_quantiles[iteration - 1])
+            if not math.isfinite(quantile) or not (0.0 <= quantile < 1.0):
+                raise ValueError("selection quantile must be finite and in [0, 1)")
+            allocations, prob_by_id, selected_parent_node_id = allocate_one_action_frontier(
+                nodes,
+                max_children_per_iteration=min(1, effective_child_cap),
+                temperature=entropy_state.effective_temperature,
+                selection_quantile=quantile,
+            )
+        elif policy == "batch_quota_compat_v1":
+            allocations = allocate_frontier(
+                nodes,
+                allocation_mass_per_iteration=spec.budget.allocation_mass_per_iteration,
+                max_children_per_iteration=effective_child_cap,
+                temperature=entropy_state.effective_temperature,
+            )
+            probs = boltzmann_probabilities(
+                current_ucb_scores,
+                entropy_state.effective_temperature,
+            )
+            prob_by_id = {node.node_id: float(p) for node, p in zip(frontier, probs)}
+            quantile = None
+            selected_parent_node_id = None
+        else:
+            raise ValueError(f"unsupported allocation_policy: {policy}")
+
         for allocation in allocations:
             for node in frontier:
                 if node.node_id == allocation.node_id:
@@ -311,6 +390,13 @@ def run_frontier_search(
                 entropy_state=entropy_state,
                 continuation_gate=continuation_gate,
                 human_question=human_question,
+                allocation_policy=policy,
+                atlas_identity=kde_state.atlas_identity,
+                values=values_by_id,
+                realized_returns=realized_returns_by_id,
+                selection_probabilities=prob_by_id,
+                selection_quantile=quantile,
+                selected_parent_node_id=selected_parent_node_id,
             )
         )
         maybe_checkpoint(nodes)
@@ -365,4 +451,5 @@ def run_frontier_search(
         stop_reason=stop_reason,
         forced_synthesis=forced_synthesis,
         run_id=run_id,
+        execution_transitions=list(episode_graph.execution_transitions),
     )

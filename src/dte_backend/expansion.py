@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 from collections.abc import Callable
+from datetime import datetime, timezone
 from .adapter import ExecutorAdapter, validate_search_node_output
 from .episode_adapter import AgentEpisodeAdapter, LegacyExecutorEpisodeAdapter, build_executor_episode_request, run_and_commit_episode
 from .episode_commit import EpisodeGraph
-from .models import DTERunSpec, ExpansionRequest, SearchNode
+from .models import DTERunSpec, ExecutionTransitionRecord, ExpansionRequest, SearchNode, stable_execution_transition_id
 from .telemetry import EpisodeEventLog
 from .transition_children import deterministic_transition_children
+from .transition_state import snapshot_completed_transition
 
 
 def deterministic_expand_node(parent: SearchNode, count: int, iteration: int) -> list[SearchNode]:
@@ -45,7 +47,35 @@ def expand_frontier(
         if parent is None or parent.status != "frontier" or budget <= 0:
             continue
         if effective is None:
+            parent_snapshot = snapshot_completed_transition(parent)
             children = expand_node(parent, budget, iteration, spec)
+            committed_at = datetime.now(timezone.utc).isoformat()
+            episode_id = f"deterministic-iter-{iteration}-{parent.node_id}"
+            new_records: list[ExecutionTransitionRecord] = []
+            for child in children:
+                child.executed_parent_id = parent.node_id
+                child.execution_parent_recorded = True
+                child_snapshot = snapshot_completed_transition(child)
+                transition_id = stable_execution_transition_id(
+                    run_id=run_id,
+                    episode_id=episode_id,
+                    parent_node_id=parent.node_id,
+                    child_node_id=child.node_id,
+                )
+                new_records.append(
+                    ExecutionTransitionRecord(
+                        transition_id=transition_id,
+                        run_id=run_id,
+                        episode_id=episode_id,
+                        parent_node_id=parent.node_id,
+                        child_node_id=child.node_id,
+                        parent_transition=parent_snapshot,
+                        child_transition=child_snapshot,
+                        provenance_status="committed_execution",
+                        committed_at=committed_at,
+                    )
+                )
+            graph.execution_transitions.extend(new_records)
             parent.status = "closed"
             parent.expansion_budget = 0
             graph.nodes.extend(children)

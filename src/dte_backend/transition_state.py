@@ -7,7 +7,7 @@ import re
 
 import numpy as np
 
-from .models import SearchNode
+from .models import CompletedTransitionSnapshot, SearchNode
 
 _ALLOWED_CHANGE_KINDS = {
     "new_understanding",
@@ -90,8 +90,16 @@ def audit_node_content_sufficiency(node: SearchNode) -> list[str]:
     return issues
 
 
-def canonical_transition_text(node: SearchNode) -> str:
-    method, kind, change = require_completed_transition(node)
+def canonical_transition_text_from_fields(
+    retrospective_method: str,
+    epistemic_change_kind: str,
+    epistemic_change: str,
+) -> str:
+    method = _clean(retrospective_method)
+    kind = _clean(epistemic_change_kind)
+    change = _clean(epistemic_change)
+    if not method or kind not in _ALLOWED_CHANGE_KINDS or not change:
+        raise ValueError("completed transition fields are missing or invalid")
     return (
         "METHOD_EPISTEMIC_TRANSITION_V1\n"
         f"RETROSPECTIVE_METHOD:\n{method}\n\n"
@@ -100,14 +108,42 @@ def canonical_transition_text(node: SearchNode) -> str:
     )
 
 
-def embed_transition_nodes(nodes: Sequence[SearchNode], provider: object) -> np.ndarray:
-    if not nodes:
+def canonical_transition_text_from_snapshot(snapshot: CompletedTransitionSnapshot) -> str:
+    return canonical_transition_text_from_fields(
+        snapshot.retrospective_method,
+        snapshot.epistemic_change_kind,
+        snapshot.epistemic_change,
+    )
+
+
+def snapshot_completed_transition(node: object) -> CompletedTransitionSnapshot:
+    method, kind, change = require_completed_transition(node)  # type: ignore[arg-type]
+    return CompletedTransitionSnapshot(
+        retrospective_method=method,
+        epistemic_change_kind=kind,
+        epistemic_change=change,
+    )
+
+
+def canonical_transition_text(node: SearchNode) -> str:
+    method, kind, change = require_completed_transition(node)
+    return canonical_transition_text_from_fields(method, kind, change)
+
+
+def embed_transition_texts(texts: Sequence[str], provider: object) -> np.ndarray:
+    if not texts:
         return np.empty((0, 0), dtype=float)
-    texts = [canonical_transition_text(node) for node in nodes]
-    raw = provider.embed_texts(texts)  # type: ignore[attr-defined]
+    raw = provider.embed_texts(list(texts))  # type: ignore[attr-defined]
     vectors = np.asarray(raw, dtype=float)
-    if vectors.ndim != 2 or vectors.shape[0] != len(nodes) or vectors.shape[1] == 0:
+    if vectors.ndim != 2 or vectors.shape[0] != len(texts) or vectors.shape[1] == 0:
         raise ValueError("embedding provider returned an invalid transition batch")
     if not np.isfinite(vectors).all():
         raise ValueError("transition embeddings must be finite")
     return vectors
+
+
+def embed_transition_nodes(nodes: Sequence[SearchNode], provider: object) -> np.ndarray:
+    if not nodes:
+        return np.empty((0, 0), dtype=float)
+    texts = [canonical_transition_text(node) for node in nodes]
+    return embed_transition_texts(texts, provider)

@@ -27,6 +27,7 @@ def completed_candidate(**kwargs) -> ExecutorNodeCandidate:
 
     node_id = str(kwargs.get("node_id", "test-child"))
     claim = str(kwargs.get("claim", node_id))
+    kwargs.setdefault("rationale", f"test rationale for {node_id}: {claim}")
     kwargs.setdefault("retrospective_method", f"test method for {node_id}: {claim}")
     kwargs.setdefault("epistemic_change_kind", "new_understanding")
     kwargs.setdefault("epistemic_change", f"test epistemic change for {node_id}: {claim}")

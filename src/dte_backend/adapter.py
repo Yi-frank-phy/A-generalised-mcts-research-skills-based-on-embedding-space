@@ -12,7 +12,7 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 from .models import DTERunSpec, ExpansionRequest, SearchNode
-from .transition_state import require_completed_transition
+from .transition_state import require_completed_transition, require_substantive_child_content
 
 ExecutorAdapter = Callable[[ExpansionRequest], list[SearchNode]]
 
@@ -85,6 +85,7 @@ def validate_adapter_output(parent: SearchNode, child_count: int, raw_output: st
         if not node.claim.strip():
             raise ValueError("executor adapter child claim must be non-empty")
         require_completed_transition(node)
+        require_substantive_child_content(node)
         nodes.append(node)
         seen_node_ids.add(node.node_id)
 

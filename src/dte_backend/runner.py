@@ -90,6 +90,9 @@ def run_frontier_search(
         nodes = list(initial_nodes)
     else:
         nodes, role_audit = _seed_nodes_from_spec(spec)
+    # Keep nodes as a shallow list copy so caller-visible object mutations remain intact,
+    # while freezing an unmutated snapshot for the reference atlas per SPEC.md section 5.
+    initial_reference_nodes = [node.model_copy(deep=True) for node in nodes]
 
     if (
         spec.budget.continuation_policy == "bounded_node_yield_v1"
@@ -174,6 +177,7 @@ def run_frontier_search(
             expected_dimension=spec.embedding_dimension,
             graph_k=spec.budget.controller_graph_k,
             volume_bandwidth=spec.budget.volume_bandwidth,
+            reference_roots=initial_reference_nodes,
         )
         for node, uncertainty in zip(frontier, kde_state.uncertainty):
             node.uncertainty = uncertainty

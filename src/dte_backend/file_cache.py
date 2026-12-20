@@ -47,15 +47,21 @@ class FileDTECache(DTECache):
     def _open_transition_db(self, *, create: bool) -> sqlite3.Connection | None:
         if not create and not self.transition_db_path.exists():
             return None
-        conn = sqlite3.connect(str(self.transition_db_path))
-        if create:
-            conn.execute(
-                "CREATE TABLE IF NOT EXISTS transition_vectors ("
-                "cache_key TEXT PRIMARY KEY, "
-                "dim INTEGER NOT NULL, "
-                "vector BLOB NOT NULL)"
-            )
-        return conn
+        return sqlite3.connect(
+            str(self.transition_db_path),
+            timeout=30.0,
+            isolation_level=None,
+        )
+
+    def _write_transition_rows(
+        self,
+        conn: sqlite3.Connection,
+        rows: Sequence[tuple[str, int, bytes]],
+    ) -> None:
+        conn.executemany(
+            "INSERT OR REPLACE INTO transition_vectors (cache_key, dim, vector) VALUES (?, ?, ?)",
+            rows,
+        )
 
     def get_embedding(
         self,
@@ -154,11 +160,23 @@ class FileDTECache(DTECache):
         conn = self._open_transition_db(create=True)
         assert conn is not None
         try:
-            with conn:
-                conn.executemany(
-                    "INSERT OR REPLACE INTO transition_vectors (cache_key, dim, vector) VALUES (?, ?, ?)",
-                    rows,
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                conn.execute(
+                    "CREATE TABLE IF NOT EXISTS transition_vectors ("
+                    "cache_key TEXT PRIMARY KEY, "
+                    "dim INTEGER NOT NULL, "
+                    "vector BLOB NOT NULL)"
                 )
+                self._write_transition_rows(conn, rows)
+                conn.execute("COMMIT")
+            except Exception:
+                if conn.in_transaction:
+                    try:
+                        conn.execute("ROLLBACK")
+                    except sqlite3.Error:
+                        pass
+                raise
         finally:
             conn.close()
 

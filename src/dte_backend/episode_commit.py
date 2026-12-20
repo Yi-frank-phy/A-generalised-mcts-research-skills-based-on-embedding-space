@@ -26,7 +26,7 @@ from .relation_models import (
     stable_relation_id,
 )
 from .telemetry import EpisodeEventLog
-from .transition_state import require_completed_transition
+from .transition_state import require_completed_transition, require_substantive_child_content
 
 
 CONTROLLER_OWNED_FIELDS = frozenset(
@@ -642,6 +642,7 @@ def commit_episode_result(
             return reject(f"child claim must be non-empty: {candidate.node_id}")
         try:
             require_completed_transition(candidate)  # type: ignore[arg-type]
+            require_substantive_child_content(candidate)
         except ValueError as exc:
             return reject(str(exc))
 

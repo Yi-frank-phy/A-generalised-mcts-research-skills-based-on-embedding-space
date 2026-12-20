@@ -69,6 +69,8 @@ def build_executor_episode_request(
             "uncertainty",
             "ucb_score",
             "expansion_budget",
+            "executed_parent_id",
+            "execution_parent_recorded",
             "status",
         }
     }
@@ -371,11 +373,13 @@ class LegacyExecutorEpisodeAdapter:
                         mode="json",
                         exclude={
                             "local_embedding",
-                                                                                            "score",
+                            "score",
                             "density",
                             "uncertainty",
                             "ucb_score",
                             "expansion_budget",
+                            "executed_parent_id",
+                            "execution_parent_recorded",
                         },
                     )
                 )

@@ -6,6 +6,7 @@ contract between Codex/Kimi/OpenClaw executor episodes and the DTE controller.
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Mapping
 from typing import Any, Literal
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
@@ -15,6 +16,55 @@ class DTEBaseModel(BaseModel):
     """Strict base model for DTE machine-facing contracts."""
 
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+
+class CompletedTransitionSnapshot(DTEBaseModel):
+    """Immutable completed-transition triple captured at commit time."""
+
+    retrospective_method: str = Field(min_length=1)
+    epistemic_change_kind: Literal[
+        "new_understanding",
+        "sharper_unknown",
+        "no_material_change",
+    ]
+    epistemic_change: str = Field(min_length=1)
+
+
+def stable_execution_transition_id(
+    *,
+    run_id: str | None,
+    episode_id: str | None,
+    parent_node_id: str,
+    child_node_id: str,
+) -> str:
+    """Return a deterministic execution-transition record ID."""
+
+    digest = hashlib.sha256(
+        "\x1f".join([run_id or "", episode_id or "", parent_node_id, child_node_id]).encode("utf-8")
+    ).hexdigest()
+    return f"exectrans-{digest[:24]}"
+
+
+class ExecutionTransitionRecord(DTEBaseModel):
+    """Committed parent-to-child execution transition for history/feedback."""
+
+    schema_version: Literal["dte-execution-transition.v1"] = "dte-execution-transition.v1"
+    transition_id: str = Field(min_length=1)
+    run_id: str | None = None
+    episode_id: str | None = None
+    attempt_id: str | None = None
+    output_hash: str | None = None
+    graph_revision_before: int | None = Field(default=None, ge=0)
+    graph_revision_after: int | None = Field(default=None, ge=0)
+    parent_node_id: str = Field(min_length=1)
+    child_node_id: str = Field(min_length=1)
+    parent_transition: CompletedTransitionSnapshot
+    child_transition: CompletedTransitionSnapshot
+    provenance_status: Literal[
+        "committed_execution",
+        "legacy_inferred_unverified",
+    ] = "committed_execution"
+    committed_at: str | None = None
 
 
 class BudgetSpec(DTEBaseModel):
@@ -34,6 +84,10 @@ class BudgetSpec(DTEBaseModel):
         "legacy_entropy_v1",
         "bounded_node_yield_v1",
     ] = "bounded_node_yield_v1"
+    allocation_policy: Literal[
+        "one_action_boltzmann_v1",
+        "batch_quota_compat_v1",
+    ] = "one_action_boltzmann_v1"
     t_max: float = Field(default=1.0, gt=0.0, le=10.0)
     controller_graph_k: int = Field(default=2, ge=1, le=32)
     volume_bandwidth: float = Field(default=1.0, gt=0.0)
@@ -142,6 +196,9 @@ class SearchNode(DTEBaseModel):
     uncertainty: float | None = Field(default=None, ge=0.0)
     ucb_score: float | None = None
     expansion_budget: int = Field(default=0, ge=0)
+    # Controller-owned execution provenance; never accepted from executors.
+    executed_parent_id: str | None = None
+    execution_parent_recorded: bool = False
     status: Literal["frontier", "closed", "archived", "merged", "synthesis"] = "frontier"
 
 

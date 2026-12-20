@@ -3,8 +3,8 @@
   "files": [
     {
       "path": "SKILL.md",
-      "size": 30160,
-      "sha256": "2a18332958ac0d85ce73c55323c9b3ea620e40c2d1976c52bea9e3c1b6c5647c"
+      "size": 31293,
+      "sha256": "d69a47f4643c0a2b64f257c018f840f1a47fdbd85d3cf9c1550b82747f5f170c"
     },
     {
       "path": "hooks/dte_enforcement_hook.py",
@@ -38,18 +38,18 @@
     },
     {
       "path": "schemas/expansion_request.schema.json",
-      "size": 11764,
-      "sha256": "5d534975366dd8816e4c98c5c8d73f4669d3df1886e591a8ddd2a0a5300074af"
+      "size": 12444,
+      "sha256": "440effc9125ba2e8e78fc3afc7cf02ae797ea8a14d5845bc18ab6763e467a15e"
     },
     {
       "path": "schemas/run_spec.schema.json",
-      "size": 6171,
-      "sha256": "5237cde61121d475fdb60f55c1760af687610a65563d6a243edeead10143adcf"
+      "size": 6436,
+      "sha256": "44447ed672a9a83d3f4b87e85bbe2fb8ed4fff18cb38900456988a91b9344e1b"
     },
     {
       "path": "schemas/search_node.schema.json",
-      "size": 3739,
-      "sha256": "3bd3365b122f2276b36e1db4b0af29ca293008c50fc621a62d9e8ae9ea934c6d"
+      "size": 4086,
+      "sha256": "65dd1523c840443f67e71fddd50b5a4cc15cafa9b1f7e6f086fc25d2f23464ce"
     },
     {
       "path": "schemas/synthesis_control_request.schema.json",
@@ -83,23 +83,23 @@
     },
     {
       "path": "src/dte_backend/__main__.py",
-      "size": 26249,
-      "sha256": "e425455f29a4cad6799c2425a195657518393e5627be03dae29193ec4e952090"
+      "size": 26910,
+      "sha256": "24330b7c27a391a4011280fe854f3b60082eef02cee6bed0958bb0694bcfd391"
     },
     {
       "path": "src/dte_backend/adapter.py",
-      "size": 5836,
-      "sha256": "a38051ee3bb7eeefa80a63c1fd4268b611e40b48dd42ea1c04d223673a334268"
+      "size": 6243,
+      "sha256": "397d14bf1a3621cb76388b3e14a086adb922978e647c9a61411391cda1b28b12"
     },
     {
       "path": "src/dte_backend/app_driver.py",
-      "size": 148764,
-      "sha256": "bd5b362dc563841cc2fb7faa252f8111e6c798163deba67519712dbb1ce18e6d"
+      "size": 161963,
+      "sha256": "f3ac4e861c2218b75fd3948678382f3d944cd8f4e42b78d8798d9841769c5a88"
     },
     {
       "path": "src/dte_backend/app_state_validation.py",
-      "size": 103630,
-      "sha256": "82a15054985bc9ed608b42b4e65bc6d36627b93287249442b581a1d414aed78e"
+      "size": 111783,
+      "sha256": "33e60bb4aa5cdc93f820db7373dd9d53f723873b91c73bdd17819415944337dc"
     },
     {
       "path": "src/dte_backend/artifacts.py",
@@ -113,8 +113,8 @@
     },
     {
       "path": "src/dte_backend/cache.py",
-      "size": 4191,
-      "sha256": "b8ce7d8201bfc256de448baf719b42719357ce0cb1c70f15ebf3b63028003e86"
+      "size": 4222,
+      "sha256": "d29ae39bdd215aebdd9e81575c6fdf09b5c39de3d815af6f29b4cf8c97af8b79"
     },
     {
       "path": "src/dte_backend/context_envelope.py",
@@ -138,13 +138,13 @@
     },
     {
       "path": "src/dte_backend/controller_state.py",
-      "size": 5602,
-      "sha256": "06a7a87c4a69a9dfaafe7a8f0c9d7addcf4b0a8ce9d45444730b0a1054ce53b5"
+      "size": 7236,
+      "sha256": "6cac14de9ddf3833d6e06d92f8728518ca01f43409b7df9f4bf7a9339b6c08d9"
     },
     {
       "path": "src/dte_backend/controller_value.py",
-      "size": 8272,
-      "sha256": "d26dc2481c43f43e1dc7ae1fb494ad93f322721ac475f573d2eaad7d99b86c15"
+      "size": 10936,
+      "sha256": "3b3fa9221097cef29159160645b0589a2bda9ccef3b284b2002f77fb6e93593e"
     },
     {
       "path": "src/dte_backend/embedding.py",
@@ -158,18 +158,18 @@
     },
     {
       "path": "src/dte_backend/episode_adapter.py",
-      "size": 23167,
-      "sha256": "d84b59eafbdd9608f66bc966901b4f52f9c3a36070da9bd435865daef5fedd07"
+      "size": 23285,
+      "sha256": "7ab1587a202dab9608849e9dc0547bba08af3313491da4a93f05c7b8a20f3cd5"
     },
     {
       "path": "src/dte_backend/episode_commit.py",
-      "size": 31207,
-      "sha256": "d6facac3d9c318889d56dac310a980bd937adb284c593a03a7f216975896d0d8"
+      "size": 34221,
+      "sha256": "c0a818e5eb7cc54221496c6eb5bcae34306fcb339cf70c3f270ae9f6ee246a79"
     },
     {
       "path": "src/dte_backend/episode_models.py",
-      "size": 19999,
-      "sha256": "f50188557ca2b44adb935d9711f4525f4701429e3f57d8570f6e511ef1a5a0a1"
+      "size": 20062,
+      "sha256": "521fb19d4c70e6f75881f08fa126d92d143411becbbf98ca0ac38033d6ab4dc7"
     },
     {
       "path": "src/dte_backend/epistemic.py",
@@ -193,13 +193,13 @@
     },
     {
       "path": "src/dte_backend/expansion.py",
-      "size": 3399,
-      "sha256": "1eab133fbe8897a2fb36c29a199c5b4fda5a2399ee4460077459b895778976bc"
+      "size": 5784,
+      "sha256": "3568bac9febcd2ead75b1f8372ead6b052ab8cbf73cc3e860651c5317d14cdc8"
     },
     {
       "path": "src/dte_backend/file_cache.py",
-      "size": 5911,
-      "sha256": "165e69ebde358c8907bc0a215e0b75f9d43e99d7b2714b523dbfd44130c5fdfc"
+      "size": 6461,
+      "sha256": "469528267a8ae7fb4d9afb77f89df32fa1a8d2f40d8ae7def398f9b4707bdf71"
     },
     {
       "path": "src/dte_backend/guards.py",
@@ -208,8 +208,8 @@
     },
     {
       "path": "src/dte_backend/hook_driver.py",
-      "size": 107477,
-      "sha256": "a48c3840ae937478c1a967c995122771e53420eeee4dea49c971b5faab502491"
+      "size": 107580,
+      "sha256": "e3bc4a308f92491fe13dde1ab3a7c789d600ab47ae0b683e7ae999589ec3e855"
     },
     {
       "path": "src/dte_backend/human.py",
@@ -223,18 +223,18 @@
     },
     {
       "path": "src/dte_backend/math_engine.py",
-      "size": 6434,
-      "sha256": "3815ba6f6de41b5df705f1431f59a01db232da3af8447f0a8a60a081af3ed6c2"
+      "size": 11338,
+      "sha256": "5253854184479c6c554a6c8ca611b5ab6e4ba9187901f63d838ff19770f527bf"
     },
     {
       "path": "src/dte_backend/merge.py",
-      "size": 13370,
-      "sha256": "26d4ee807dde4f6a9b4d42ba3249dd067a7b0b5281becea489dbe785e04bef47"
+      "size": 13630,
+      "sha256": "4a6551a033e6ecc048513ef72c8c9e5fc8711e48a770f305f7e42aebee895015"
     },
     {
       "path": "src/dte_backend/models.py",
-      "size": 7368,
-      "sha256": "ce4eead867cf61ba7b4eea06157485e795ed871bc52a0f35d3f4d112a40b4f0d"
+      "size": 9328,
+      "sha256": "6e9544e86e8ee1e5fcd389d5da2212510d38a94ef18284f04350e1fc900ba5b2"
     },
     {
       "path": "src/dte_backend/new_controller.py",
@@ -243,18 +243,18 @@
     },
     {
       "path": "src/dte_backend/novelty.py",
-      "size": 15014,
-      "sha256": "7b5d343a52492b110985bc4bb297a3857751a6f8c3a2b113a7322787d4855c31"
+      "size": 13861,
+      "sha256": "d2f0b12322b7d4c7f02321364bd8e9fad09119520221614e83841528e985dabb"
     },
     {
       "path": "src/dte_backend/observability.py",
-      "size": 91295,
-      "sha256": "8ef5aa012d9866e12e963f7c52f660babd19d0272b5f70ab17f48a4cb6db9753"
+      "size": 104384,
+      "sha256": "d72d537b47c67866dac99e60769776b875a0bb23ff66c50a0b89713d3e0c6da6"
     },
     {
       "path": "src/dte_backend/observability_models.py",
-      "size": 23503,
-      "sha256": "4648644b6d2aa01d112263e7fe405e1c0333371396e24094f1bde597b885b107"
+      "size": 24068,
+      "sha256": "6a2662a9fe7beeba2c3265089a659af7a5d29e6762c309a767e564ceb4006b94"
     },
     {
       "path": "src/dte_backend/oracle_validation.py",
@@ -303,13 +303,13 @@
     },
     {
       "path": "src/dte_backend/runner.py",
-      "size": 14380,
-      "sha256": "11c34e4bb5f6a268516b2ea7db7b9a5ec1fa57eed1564203f18aa3b5fcc2f753"
+      "size": 18727,
+      "sha256": "5783b953690a3247dfd77e98870f7956e7c5118e36eff188e59e7b8ef6086e8f"
     },
     {
       "path": "src/dte_backend/seed_transitions.py",
-      "size": 3888,
-      "sha256": "7d2b72c584176e1ffd6fb2f00eef12d86245efa7a23059d37dd92b313a85ad61"
+      "size": 4578,
+      "sha256": "319a0f1d1720c01dc38c3d1aae60687f2cf3918ef4c84ae604e8c2e7e5e0e02f"
     },
     {
       "path": "src/dte_backend/space_distribution.py",
@@ -343,8 +343,8 @@
     },
     {
       "path": "src/dte_backend/telemetry.py",
-      "size": 8685,
-      "sha256": "9f56e70652cb5fdc333ed895642d8a0de472847e3a61ecf47f220bf208eee676"
+      "size": 8724,
+      "sha256": "c84d0d52b52dd69bf6dcc1e1d6207565615f56ea1a252bd92207da8e17303dc4"
     },
     {
       "path": "src/dte_backend/text_features.py",
@@ -358,8 +358,8 @@
     },
     {
       "path": "src/dte_backend/transition_state.py",
-      "size": 5072,
-      "sha256": "3a14308f7d01f7abf700f3c7666bbac249866617cd5fac9b9cd3c8a13eff037a"
+      "size": 12327,
+      "sha256": "fd6feb87d767efd3f63c9cb815c37330df8e0f8ea9c1d77bff10238b3ce08aaf"
     },
     {
       "path": "src/dte_backend/validators.py",
@@ -367,5 +367,5 @@
       "sha256": "b7c578325f60737a6feda3660fd6c53b4d15782a3c931cf2a5e6718591ce4092"
     }
   ],
-  "bundle_sha256": "962bb2b8c4bb07bc201dafa058d80a96383bc13a6c0b5d7f0ff41f803aee0222"
+  "bundle_sha256": "79aa5e2548184e2468b7702802e2ac5b1a24f1fde0375fe3c8746d3e7806b12f"
 }

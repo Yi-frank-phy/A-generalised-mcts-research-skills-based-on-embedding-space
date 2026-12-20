@@ -415,6 +415,7 @@ class CommitOutcome(DTEBaseModel):
     graph_revision_before: int = Field(ge=0)
     graph_revision_after: int = Field(ge=0)
     rejection_reason: str | None = None
+    advisory_warnings: list[str] = Field(default_factory=list)
 
 
 def canonical_json_bytes(value: Any) -> bytes:

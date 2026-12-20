@@ -24,7 +24,12 @@ def test_operator_control_is_polled_only_after_checkpoint_and_complete_expansion
     class RecordingExecutor:
         def expand(self, request):
             events.append("executor_started")
-            child = completed_node(node_id="child", claim="validated child", parent_ids=[request.parent.node_id])
+            child = completed_node(
+                node_id="child",
+                claim="validated child",
+                rationale="validated child derivation",
+                parent_ids=[request.parent.node_id],
+            )
             events.append("executor_returned")
             return [child]
 
@@ -114,7 +119,14 @@ def test_invalid_control_after_valid_expansion_preserves_only_the_completed_chec
 
     class ValidExecutor:
         def expand(self, request):
-            return [completed_node(node_id="child", claim="validated child", parent_ids=[request.parent.node_id])]
+            return [
+                completed_node(
+                    node_id="child",
+                    claim="validated child",
+                    rationale="validated child derivation",
+                    parent_ids=[request.parent.node_id],
+                )
+            ]
 
     def checkpoint_callback(result):
         snapshots.append({node.node_id: node.status for node in result.nodes})

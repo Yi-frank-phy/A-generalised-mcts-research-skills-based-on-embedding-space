@@ -40,6 +40,8 @@ runtime/session metadata
 
 Seed producers and Executor outputs must provide completed-transition data directly. Active producer boundaries (`create_app_run` / `hook-driver init`, `validate_adapter_output`, and `commit_episode_result`) fail closed when an active node lacks a valid, non-blank completed transition; they must not reconstruct it from claim text as a compatibility fallback.
 
+Default seed scope differs by entrypoint: standalone `runner.py` fallback seeds (`seed_transitions.py`) supply problem-independent cold-start transitions only when `initial_nodes` are omitted. App-native `hook-driver init` / `create_app_run` uses caller-supplied, problem-grounded `initial_nodes`, whose transitions may vary across problems while the packaged reference atlas remains fixed and merges with each run's unique initial transitions.
+
 ## 3. Frontier lifecycle
 
 The active frontier contains completed transitions that are available for continuation.
@@ -51,7 +53,14 @@ For a selected parent:
 3. committed completed children enter the frontier according to the granted expansion contract;
 4. continuation therefore replaces consumed frontier state rather than appending an indefinitely reusable parent.
 
-Rejected, cancelled, failed, or empty Executor attempts do not create completed child transitions.
+Under the default single-step `one_action_boltzmann_v1` policy on `new`, each Executor authorization selects 1 parent for at most 1 completed child transition (`max_returned_children = 1`, clipped by remaining node budget). Every accepted Executor commit retires the executed parent, inserts the committed child (if any), records any realized execution transition, and forces full controller recomputation on the replaced frontier before authorizing the next Executor episode.
+
+Failure, retry, empty, and stopping rules:
+
+- Rejected, failed, cancelled, or expired attempts do not retire the parent, consume budget, or create realized execution returns.
+- Retries of the same episode never double-count committed nodes, budget, or execution returns.
+- Empty Executor commits (`nodes=[]`) retire the parent without creating a child transition or realized return.
+- Hard caps (`max_committed_search_nodes`, `max_iterations`), the continuation gate, or an empty active frontier terminate cleanly before the next allocation.
 
 ## 4. Controller ownership
 
@@ -70,6 +79,8 @@ The backend alone may:
 - decide whether another iteration, relation work, or synthesis is permitted.
 
 External model runtimes may perform bounded Seed, Executor, Relation, or Synthesis episodes, but they cannot directly mutate controller state or allocate search budget.
+
+Realized returns `R` are measured exclusively from immutable committed execution transition records (`ExecutionTransitionRecord`: executed parent ID, committed child ID, and canonical three-field snapshots captured at commit time). Execution edges remain distinct from semantic reference `parent_ids` and equivalent-merge ancestry rewrites. Format, protocol, and execution integrity checks stay separate from mathematical-truth review; scientific or truth judgment never enters controller eligibility, reward `R`, `V`, `SD`, `U`, or parent selection.
 
 No production runtime on `new` may depend on `src/dte_nextgen/**`.
 
@@ -122,17 +133,29 @@ Committed-node budget is non-renewable. Merge or archival may reduce current gra
 
 Allocation uses the controller output defined in `docs/PHYSICS.md` and is then clipped by hard remaining budgets at request and commit boundaries.
 
+The default allocation contract on `new` is `BudgetSpec.allocation_policy = "one_action_boltzmann_v1"`:
+
+- **Parents per authorization**: 1 parent chosen from the active frontier via Boltzmann probabilities `p_i ∝ exp(U_i / T)` (with `T` entropy-matched to `H_frontier`) and categorical quantile selection `select_next_index(p, q)` using an explicit or deterministically derived audited quantile `q ∈ [0, 1)`. (Setting a child cap to 1 with argmax does NOT implement quantile selection.)
+- **Children per authorization**: at most 1 completed child transition (`max_returned_children = 1`, clipped by hard remaining node budget).
+- **Recomputation boundary**: every accepted Executor commit retires the executed parent, inserts the committed child, records the realized execution transition, and forces full controller recomputation on the replaced frontier before authorizing the next Executor episode.
+- **Failure / retry / empty / stopping handling**: rejected, failed, cancelled, or expired attempts do not retire the parent, consume budget, or create execution returns; retries of the same episode never double-count; empty Executor commits (`nodes=[]`) retire the parent without creating a child or realized return; hard caps (`max_committed_search_nodes`, `max_iterations`, continuation gate, empty frontier) terminate cleanly before the next allocation.
+- **Explicit batch compatibility mode (`batch_quota_compat_v1`)**: opt-in only via `BudgetSpec.allocation_policy`, explicitly named and recorded on every `ControllerIterationRecord` and observability summary for separate comparison.
+
 ## 8. Persistence and replay
 
 Persistent state must retain enough information to reconstruct the same controller semantics after restart, including:
 
 - completed transition fields;
 - graph and node revisions;
-- parent→child transition edges;
+- immutable committed execution transition records (`ExecutionTransitionRecord`: executed parent ID, committed child ID, and canonical three-field snapshots captured at commit time), kept distinct from semantic reference `parent_ids` and equivalent-merge ancestry rewrites;
 - initial completed transitions needed by the frozen-atlas contract;
 - embedding provider/model/dimension or equivalent provider identity;
-- controller configuration that participates in atlas identity;
+- controller configuration that participates in atlas identity (and the active `allocation_policy`);
 - episode and provenance ledgers required for accepted commits.
+
+Realized returns `R` are measured exclusively from committed `ExecutionTransitionRecord` entries produced by accepted Executor outputs; retries never double-count. When the frozen atlas changes, returns are remeasured from the persisted raw canonical three-field snapshots rather than reusing numeric returns from a different atlas. Unrestorable legacy execution history is explicitly tagged `legacy_inferred_unverified` and never silently represented as verified execution provenance.
+
+Format, protocol, and execution integrity checks remain separate from mathematical-truth review; scientific or truth judgment never enters controller eligibility, reward `R`, `V`, `SD`, `U`, or parent selection.
 
 Compatibility telemetry names may survive migration only when their `new` meaning is explicit. A legacy field name must never silently restore legacy controller physics.
 

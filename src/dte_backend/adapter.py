@@ -27,6 +27,8 @@ _FORBIDDEN_CONTROLLER_FIELDS = {
     "uncertainty",
     "ucb_score",
     "expansion_budget",
+    "executed_parent_id",
+    "execution_parent_recorded",
 }
 
 

@@ -83,6 +83,15 @@
           "title": "Continuation Policy",
           "type": "string"
         },
+        "allocation_policy": {
+          "default": "one_action_boltzmann_v1",
+          "enum": [
+            "one_action_boltzmann_v1",
+            "batch_quota_compat_v1"
+          ],
+          "title": "Allocation Policy",
+          "type": "string"
+        },
         "t_max": {
           "default": 1.0,
           "exclusiveMinimum": 0.0,

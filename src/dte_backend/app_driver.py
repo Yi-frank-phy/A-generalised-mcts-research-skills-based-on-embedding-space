@@ -39,13 +39,28 @@ from .episode_adapter import build_executor_episode_request, build_relation_epis
 from .episode_commit import CONTROLLER_OWNED_FIELDS, EpisodeGraph, commit_episode_result
 from .episode_models import CommitOutcome, EpisodeRequest, EpisodeResult, ExecutorEpisodeOutput, RoleIsolationAttestation, RuntimeLimits, bind_role_execution_contract, canonical_json_bytes, compute_role_context_manifest_hash, compute_output_hash
 from .file_cache import FileDTECache
-from .math_engine import allocate_frontier, calculate_ucb
+from .math_engine import (
+    allocate_frontier,
+    allocate_one_action_frontier,
+    boltzmann_probabilities,
+    calculate_ucb,
+    derive_selection_quantile,
+)
 from .merge import (
     resolve_merge_aliases,
     validate_merge_application_relation_provenance,
 )
-from .models import DTEBaseModel, DTERunSpec, SearchNode, SynthesisControlRequest
+from .models import (
+    CompletedTransitionSnapshot,
+    DTEBaseModel,
+    DTERunSpec,
+    ExecutionTransitionRecord,
+    SearchNode,
+    SynthesisControlRequest,
+    stable_execution_transition_id,
+)
 from .novelty import estimate_frontier_kde_state
+from .transition_state import snapshot_completed_transition
 from .relation_candidates import (
     expected_relation_candidate_id,
     generate_blocking_relation_obligations,
@@ -289,6 +304,15 @@ class ControllerIterationRecord(DTEBaseModel):
     plateau_signal: bool = False
     consecutive_plateau_count: int = Field(default=0, ge=0)
     effective_child_cap: int | None = Field(default=None, ge=0)
+    atlas_identity: str | None = None
+    allocation_policy: Literal["one_action_boltzmann_v1", "batch_quota_compat_v1"] | None = None
+    values: dict[str, float] = Field(default_factory=dict)
+    realized_returns: dict[str, float] = Field(default_factory=dict)
+    effective_temperature: float | None = Field(default=None, ge=0.0)
+    selection_probabilities: dict[str, float] = Field(default_factory=dict)
+    selection_quantile: float | None = Field(default=None, ge=0.0, lt=1.0)
+    selection_quantile_source: Literal["explicit", "deterministic_hash_v1"] | None = None
+    selected_parent_node_id: str | None = None
 
 
 class AppRunState(DTEBaseModel):
@@ -328,6 +352,7 @@ class AppRunState(DTEBaseModel):
     relation_candidates: list[RelationCandidate] = Field(default_factory=list)
     relation_ledger: list[RelationRecord] = Field(default_factory=list)
     merge_applications: list[MergeApplicationRecord] = Field(default_factory=list)
+    execution_transitions: list[ExecutionTransitionRecord] = Field(default_factory=list)
     epistemic_ledger: EpistemicLedgerV1 = Field(default_factory=EpistemicLedgerV1)
     provisional_synthesis_selection: ProvisionalSynthesisSelection | None = None
     unselected_node_dispositions: list[UnselectedNodeDisposition] = Field(
@@ -362,6 +387,7 @@ class AppRunState(DTEBaseModel):
             relation_candidates=[item.model_copy(deep=True) for item in self.relation_candidates],
             relation_ledger=[item.model_copy(deep=True) for item in self.relation_ledger],
             merge_applications=[item.model_copy(deep=True) for item in self.merge_applications],
+            execution_transitions=[item.model_copy(deep=True) for item in self.execution_transitions],
             epistemic_ledger=self.epistemic_ledger.model_copy(deep=True),
         )
 
@@ -372,6 +398,7 @@ class AppRunState(DTEBaseModel):
         self.relation_candidates = [item.model_copy(deep=True) for item in graph.relation_candidates]
         self.relation_ledger = [item.model_copy(deep=True) for item in graph.relation_ledger]
         self.merge_applications = [item.model_copy(deep=True) for item in graph.merge_applications]
+        self.execution_transitions = [item.model_copy(deep=True) for item in graph.execution_transitions]
         self.epistemic_ledger = graph.epistemic_ledger.model_copy(deep=True)
 
 
@@ -644,6 +671,243 @@ def _relation_enrichment_pairs_committed(state: AppRunState) -> int:
     )
 
 
+def _upgrade_legacy_spec_budget(
+    raw: dict[str, Any],
+    raw_spec: dict[str, Any],
+    *,
+    error_message: str,
+    include_material_provenance_policy: bool = False,
+) -> None:
+    raw_budget = raw_spec.get("budget")
+    missing_material_policy = (
+        include_material_provenance_policy
+        and "material_provenance_policy" not in raw_spec
+    )
+    budget_is_dict = isinstance(raw_budget, dict)
+    missing_max_nodes = budget_is_dict and "max_committed_search_nodes" not in raw_budget
+    missing_allocation_policy = budget_is_dict and "allocation_policy" not in raw_budget
+    needs_upgrade = (
+        missing_material_policy
+        or (include_material_provenance_policy and not budget_is_dict)
+        or missing_max_nodes
+        or missing_allocation_policy
+    )
+    if not needs_upgrade:
+        return
+
+    # Validate the immutable pre-upgrade spec before inserting compatibility defaults.
+    old_hash = hashlib.sha256(canonical_json_bytes(raw_spec)).hexdigest()
+    if raw.get("spec_hash") != old_hash:
+        raise ValueError(error_message)
+
+    if include_material_provenance_policy:
+        raw_spec.setdefault("material_provenance_policy", "terminal_disclosure")
+    if budget_is_dict:
+        if missing_max_nodes:
+            initial_count = sum(
+                item.get("node_type") != "synthesis"
+                for item in raw.get("initial_nodes", [])
+                if isinstance(item, dict)
+            )
+            current_count = sum(
+                item.get("node_type") != "synthesis"
+                for item in raw.get("nodes", [])
+                if isinstance(item, dict)
+            )
+            legacy_envelope = initial_count + (
+                int(raw_budget.get("max_iterations", 2))
+                * int(raw_budget.get("max_children_per_iteration", 5))
+            )
+            raw_budget["max_committed_search_nodes"] = min(
+                100,
+                max(1, current_count, legacy_envelope),
+            )
+            raw_budget["entropy_plateau_confirmations"] = 1
+            raw_budget["continuation_policy"] = "legacy_entropy_v1"
+        if missing_allocation_policy:
+            raw_budget["allocation_policy"] = "batch_quota_compat_v1"
+    raw["spec_hash"] = _run_spec_hash(DTERunSpec.model_validate(raw_spec))
+
+
+def _legacy_transition_snapshot_dict(raw_node: Any) -> dict[str, Any] | None:
+    if not isinstance(raw_node, Mapping):
+        return None
+    try:
+        snapshot = CompletedTransitionSnapshot(
+            retrospective_method=" ".join(
+                str(raw_node.get("retrospective_method") or "").split()
+            ),
+            epistemic_change_kind=raw_node.get("epistemic_change_kind"),  # type: ignore[arg-type]
+            epistemic_change=" ".join(
+                str(raw_node.get("epistemic_change") or "").split()
+            ),
+        )
+    except Exception:
+        return None
+    return snapshot.model_dump(mode="json")
+
+
+def _backfill_execution_transitions_in_memory(raw: dict[str, Any]) -> None:
+    """Deterministically reconstruct execution transitions in memory for legacy states."""
+
+    if "execution_transitions" in raw:
+        return
+    run_id = raw.get("run_id")
+    initial_nodes_by_id = {
+        str(item["node_id"]): item
+        for item in raw.get("initial_nodes", [])
+        if isinstance(item, dict) and isinstance(item.get("node_id"), str)
+    }
+    raw_nodes_by_id = {
+        str(item["node_id"]): item
+        for item in raw.get("nodes", [])
+        if isinstance(item, dict) and isinstance(item.get("node_id"), str)
+    }
+    transitions: list[dict[str, Any]] = []
+    seen_transition_ids: set[str] = set()
+    executed_parent_by_child: dict[str, str] = {}
+
+    for episode in raw.get("episodes", []):
+        if not isinstance(episode, dict) or episode.get("role") != "executor":
+            continue
+        committed_attempt_id = episode.get("committed_attempt_id")
+        if not isinstance(committed_attempt_id, str) or not committed_attempt_id:
+            continue
+        attempt = next(
+            (
+                item
+                for item in episode.get("attempts", [])
+                if isinstance(item, dict)
+                and item.get("attempt_id") == committed_attempt_id
+                and item.get("status") == "committed"
+            ),
+            None,
+        )
+        if not isinstance(attempt, dict):
+            continue
+        request = attempt.get("request")
+        result = attempt.get("committed_result")
+        if not isinstance(request, dict) or not isinstance(result, dict):
+            continue
+        parent_id = request.get("parent_node_id")
+        structured_output = result.get("structured_output")
+        if not isinstance(parent_id, str) or not isinstance(structured_output, dict):
+            continue
+        executor_payload = request.get("executor_payload")
+        parent_snapshot = (
+            _legacy_transition_snapshot_dict(executor_payload.get("parent"))
+            if isinstance(executor_payload, dict)
+            else None
+        )
+        if parent_snapshot is None:
+            parent_snapshot = _legacy_transition_snapshot_dict(
+                initial_nodes_by_id.get(parent_id)
+            )
+        if parent_snapshot is None:
+            parent_snapshot = _legacy_transition_snapshot_dict(
+                raw_nodes_by_id.get(parent_id)
+            )
+        if parent_snapshot is None:
+            continue
+        episode_id = episode.get("episode_id")
+        attempt_id = attempt.get("attempt_id")
+        output_hash = attempt.get("result_hash") or result.get("output_hash")
+        outcome = attempt.get("commit_outcome")
+        rev_before = (
+            outcome.get("graph_revision_before") if isinstance(outcome, dict) else None
+        )
+        rev_after = (
+            outcome.get("graph_revision_after") if isinstance(outcome, dict) else None
+        )
+        for candidate in structured_output.get("nodes", []):
+            if not isinstance(candidate, dict):
+                continue
+            child_id = candidate.get("node_id")
+            if not isinstance(child_id, str) or not child_id:
+                continue
+            child_snapshot = _legacy_transition_snapshot_dict(candidate)
+            if child_snapshot is None:
+                continue
+            transition_id = stable_execution_transition_id(
+                run_id=run_id if isinstance(run_id, str) else None,
+                episode_id=episode_id if isinstance(episode_id, str) else None,
+                parent_node_id=parent_id,
+                child_node_id=child_id,
+            )
+            if transition_id not in seen_transition_ids:
+                seen_transition_ids.add(transition_id)
+                transitions.append(
+                    {
+                        "schema_version": "dte-execution-transition.v1",
+                        "transition_id": transition_id,
+                        "run_id": run_id,
+                        "episode_id": episode_id,
+                        "attempt_id": attempt_id,
+                        "output_hash": output_hash,
+                        "graph_revision_before": rev_before,
+                        "graph_revision_after": rev_after,
+                        "parent_node_id": parent_id,
+                        "child_node_id": child_id,
+                        "parent_transition": parent_snapshot,
+                        "child_transition": child_snapshot,
+                        "provenance_status": "committed_execution",
+                        "committed_at": attempt.get("submitted_at"),
+                    }
+                )
+            executed_parent_by_child[child_id] = parent_id
+
+    for node in raw.get("nodes", []):
+        if not isinstance(node, dict):
+            continue
+        node_id = node.get("node_id")
+        if not isinstance(node_id, str):
+            continue
+        if node_id in executed_parent_by_child:
+            node["executed_parent_id"] = executed_parent_by_child[node_id]
+            node["execution_parent_recorded"] = True
+        elif node_id not in initial_nodes_by_id:
+            child_snapshot = _legacy_transition_snapshot_dict(node)
+            if child_snapshot is None:
+                continue
+            for parent_id in node.get("parent_ids", []):
+                if not isinstance(parent_id, str):
+                    continue
+                parent_snapshot = _legacy_transition_snapshot_dict(
+                    raw_nodes_by_id.get(parent_id)
+                )
+                if parent_snapshot is None:
+                    continue
+                transition_id = stable_execution_transition_id(
+                    run_id=run_id if isinstance(run_id, str) else None,
+                    episode_id=None,
+                    parent_node_id=parent_id,
+                    child_node_id=node_id,
+                )
+                if transition_id not in seen_transition_ids:
+                    seen_transition_ids.add(transition_id)
+                    transitions.append(
+                        {
+                            "schema_version": "dte-execution-transition.v1",
+                            "transition_id": transition_id,
+                            "run_id": run_id,
+                            "episode_id": None,
+                            "attempt_id": None,
+                            "output_hash": None,
+                            "graph_revision_before": None,
+                            "graph_revision_after": None,
+                            "parent_node_id": parent_id,
+                            "child_node_id": node_id,
+                            "parent_transition": parent_snapshot,
+                            "child_transition": child_snapshot,
+                            "provenance_status": "legacy_inferred_unverified",
+                            "committed_at": None,
+                        }
+                    )
+                    raw["legacy_provenance_compatibility"] = True
+
+    raw["execution_transitions"] = transitions
+
+
 def _upgrade_v2_state_payload(raw: dict[str, Any]) -> None:
     """Upgrade a hash-verified v2 payload without trusting inserted defaults."""
 
@@ -652,43 +916,12 @@ def _upgrade_v2_state_payload(raw: dict[str, Any]) -> None:
     raw_spec = raw.get("spec")
     if not isinstance(raw_spec, dict):
         raise ValueError("persisted v2 App state lacks its RunSpec")
-    needs_spec_upgrade = (
-        "material_provenance_policy" not in raw_spec
-        or not isinstance(raw_spec.get("budget"), dict)
-        or "max_committed_search_nodes" not in raw_spec["budget"]
+    _upgrade_legacy_spec_budget(
+        raw,
+        raw_spec,
+        error_message="persisted v2 RunSpec disagrees with its immutable run hash",
+        include_material_provenance_policy=True,
     )
-    if needs_spec_upgrade:
-        old_hash = hashlib.sha256(canonical_json_bytes(raw_spec)).hexdigest()
-        if raw.get("spec_hash") != old_hash:
-            raise ValueError(
-                "persisted v2 RunSpec disagrees with its immutable run hash"
-            )
-
-    raw_spec.setdefault("material_provenance_policy", "terminal_disclosure")
-    raw_budget = raw_spec.get("budget")
-    if isinstance(raw_budget, dict) and "max_committed_search_nodes" not in raw_budget:
-        initial_count = sum(
-            item.get("node_type") != "synthesis"
-            for item in raw.get("initial_nodes", [])
-            if isinstance(item, dict)
-        )
-        current_count = sum(
-            item.get("node_type") != "synthesis"
-            for item in raw.get("nodes", [])
-            if isinstance(item, dict)
-        )
-        legacy_envelope = initial_count + (
-            int(raw_budget.get("max_iterations", 2))
-            * int(raw_budget.get("max_children_per_iteration", 5))
-        )
-        raw_budget["max_committed_search_nodes"] = min(
-            100,
-            max(1, current_count, legacy_envelope),
-        )
-        raw_budget["entropy_plateau_confirmations"] = 1
-        raw_budget["continuation_policy"] = "legacy_entropy_v1"
-    if needs_spec_upgrade:
-        raw["spec_hash"] = _run_spec_hash(DTERunSpec.model_validate(raw_spec))
 
     migrated_context_hashes: dict[tuple[str, str], str] = {}
     for episode in raw.get("episodes", []):
@@ -745,37 +978,15 @@ def load_app_run(run_dir: str | Path) -> AppRunState:
     raw = json.loads(_state_path(run_dir).read_text(encoding="utf-8"))
     if isinstance(raw, dict):
         _upgrade_v2_state_payload(raw)
-    raw_spec = raw.get("spec") if isinstance(raw, dict) else None
-    raw_budget = raw_spec.get("budget") if isinstance(raw_spec, dict) else None
-    if isinstance(raw_budget, dict) and "max_committed_search_nodes" not in raw_budget:
-        # Validate the immutable pre-upgrade spec before inserting compatibility
-        # fields. Existing runs keep the old entropy stop and receive a node cap
-        # loose enough not to reduce their original expansion envelope.
-        old_hash = hashlib.sha256(canonical_json_bytes(raw_spec)).hexdigest()
-        if raw.get("spec_hash") != old_hash:
-            raise ValueError("persisted legacy RunSpec disagrees with its immutable run hash")
-        initial_count = sum(
-            item.get("node_type") != "synthesis"
-            for item in raw.get("initial_nodes", [])
-            if isinstance(item, dict)
-        )
-        current_count = sum(
-            item.get("node_type") != "synthesis"
-            for item in raw.get("nodes", [])
-            if isinstance(item, dict)
-        )
-        legacy_envelope = initial_count + (
-            int(raw_budget.get("max_iterations", 2))
-            * int(raw_budget.get("max_children_per_iteration", 5))
-        )
-        raw_budget["max_committed_search_nodes"] = min(
-            100,
-            max(1, current_count, legacy_envelope),
-        )
-        raw_budget["entropy_plateau_confirmations"] = 1
-        raw_budget["continuation_policy"] = "legacy_entropy_v1"
-        migrated_spec = DTERunSpec.model_validate(raw_spec)
-        raw["spec_hash"] = _run_spec_hash(migrated_spec)
+        raw_spec = raw.get("spec")
+        if isinstance(raw_spec, dict):
+            _upgrade_legacy_spec_budget(
+                raw,
+                raw_spec,
+                error_message="persisted legacy RunSpec disagrees with its immutable run hash",
+                include_material_provenance_policy=False,
+            )
+        _backfill_execution_transitions_in_memory(raw)
     state = AppRunState.model_validate(raw)
     _validate_loaded_state(state)
     _flush_pending_events(run_dir, state)
@@ -965,6 +1176,15 @@ def _mark_expired(run_dir: str | Path, state: AppRunState, attempt: EpisodeAttem
     )
 
 
+def _validate_selection_quantile(value: float | None) -> float | None:
+    if value is None:
+        return None
+    q = float(value)
+    if not math.isfinite(q) or not (0.0 <= q < 1.0):
+        raise ValueError("selection_quantile must be finite and lie in [0, 1)")
+    return q
+
+
 def _select_executor_parent(state: AppRunState) -> SearchNode | None:
     eligible = [
         node
@@ -973,6 +1193,22 @@ def _select_executor_parent(state: AppRunState) -> SearchNode | None:
     ]
     if not eligible:
         return None
+    if state.controller_iteration_records:
+        latest = state.controller_iteration_records[-1]
+        if (
+            latest.allocation_policy == "one_action_boltzmann_v1"
+            and latest.selected_parent_node_id is not None
+        ):
+            match = next(
+                (
+                    node
+                    for node in eligible
+                    if node.node_id == latest.selected_parent_node_id
+                ),
+                None,
+            )
+            if match is not None:
+                return match
     return sorted(
         eligible,
         key=lambda node: (
@@ -1035,9 +1271,11 @@ def _progress_controller(
     state: AppRunState,
     *,
     embedding_provider: EmbeddingProvider | None = None,
+    selection_quantile: float | None = None,
 ) -> tuple[ControllerAction, str]:
     """Run one complete deterministic geometry/entropy/UCB/allocation transition."""
 
+    validated_quantile = _validate_selection_quantile(selection_quantile)
     terminal_action: ControllerAction = (
         "ready_for_synthesis" if state.spec.require_final_synthesis else "run_complete"
     )
@@ -1067,6 +1305,7 @@ def _progress_controller(
         graph_k=state.spec.budget.controller_graph_k,
         volume_bandwidth=state.spec.budget.volume_bandwidth,
         reference_roots=state.initial_nodes,
+        execution_transitions=state.execution_transitions,
     )
     for node, log_density, uncertainty in zip(
         next_frontier,
@@ -1100,16 +1339,57 @@ def _progress_controller(
         next_nodes,
         state.spec.budget.max_committed_search_nodes,
     )
-    effective_child_cap = min(
-        state.spec.budget.max_children_per_iteration,
-        remaining_slots,
-    )
-    allocations = allocate_frontier(
-        next_nodes,
-        allocation_mass_per_iteration=state.spec.budget.allocation_mass_per_iteration,
-        max_children_per_iteration=effective_child_cap,
-        temperature=entropy_state.effective_temperature,
-    )
+    policy = state.spec.budget.allocation_policy
+    resolved_quantile: float | None
+    quantile_source: Literal["explicit", "deterministic_hash_v1"] | None
+    selected_parent_node_id: str | None
+    if policy == "one_action_boltzmann_v1":
+        effective_child_cap = min(
+            1,
+            state.spec.budget.max_children_per_iteration,
+            remaining_slots,
+        )
+        if validated_quantile is not None:
+            resolved_quantile = validated_quantile
+            quantile_source = "explicit"
+        else:
+            resolved_quantile = derive_selection_quantile(
+                run_id=state.run_id,
+                iteration=iteration,
+                graph_revision=state.graph_revision,
+            )
+            quantile_source = "deterministic_hash_v1"
+        allocations, prob_by_id, selected_parent_node_id = (
+            allocate_one_action_frontier(
+                next_nodes,
+                max_children_per_iteration=effective_child_cap,
+                temperature=entropy_state.effective_temperature,
+                selection_quantile=resolved_quantile,
+            )
+        )
+    elif policy == "batch_quota_compat_v1":
+        effective_child_cap = min(
+            state.spec.budget.max_children_per_iteration,
+            remaining_slots,
+        )
+        allocations = allocate_frontier(
+            next_nodes,
+            allocation_mass_per_iteration=state.spec.budget.allocation_mass_per_iteration,
+            max_children_per_iteration=effective_child_cap,
+            temperature=entropy_state.effective_temperature,
+        )
+        probs = boltzmann_probabilities(
+            current_ucb_scores,
+            entropy_state.effective_temperature,
+        )
+        prob_by_id = {
+            node.node_id: float(p) for node, p in zip(next_frontier, probs)
+        }
+        resolved_quantile = None
+        quantile_source = None
+        selected_parent_node_id = None
+    else:  # pragma: no cover - RunSpec validates allocation_policy.
+        raise ValueError(f"unsupported allocation_policy: {policy!r}")
     allocation_by_id = {allocation.node_id: allocation for allocation in allocations}
     next_revisions = dict(state.node_revisions)
     revisions_before = {
@@ -1151,6 +1431,24 @@ def _progress_controller(
             plateau_signal=entropy_state.plateau_signal,
             consecutive_plateau_count=entropy_state.consecutive_plateau_count,
             effective_child_cap=effective_child_cap,
+            atlas_identity=kde_state.atlas_identity or None,
+            allocation_policy=policy,
+            values={
+                node.node_id: float(val)
+                for node, val in zip(next_frontier, kde_state.values)
+            },
+            realized_returns={
+                tid: float(ret)
+                for tid, ret in zip(
+                    kde_state.realized_return_transition_ids,
+                    kde_state.realized_returns.tolist(),
+                )
+            },
+            effective_temperature=float(entropy_state.effective_temperature),
+            selection_probabilities=prob_by_id,
+            selection_quantile=resolved_quantile,
+            selection_quantile_source=quantile_source,
+            selected_parent_node_id=selected_parent_node_id,
         )
     )
     state.nodes = next_nodes
@@ -2131,9 +2429,11 @@ def next_app_episode(
     profile: Literal["legacy-explicit", "native-guided", "native-autonomous"] = "native-autonomous",
     embedding_provider: EmbeddingProvider | None = None,
     execution_context: DriverExecutionContext | None = None,
+    selection_quantile: float | None = None,
 ) -> NextEpisodeOutcome:
     """Grant or resume one episode; never invoke a model runtime or subprocess."""
 
+    validated_quantile = _validate_selection_quantile(selection_quantile)
     state = load_app_run(run_dir)
     _authorize_mutation(state, execution_context)
     active = _active_attempt(state)
@@ -2282,6 +2582,7 @@ def next_app_episode(
             run_dir,
             state,
             embedding_provider=embedding_provider,
+            selection_quantile=validated_quantile,
         )
         terminal_intent: tuple[
             Literal["ready_for_synthesis", "run_complete"],

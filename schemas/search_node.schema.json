@@ -183,6 +183,23 @@
       "title": "Expansion Budget",
       "type": "integer"
     },
+    "executed_parent_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Executed Parent Id"
+    },
+    "execution_parent_recorded": {
+      "default": false,
+      "title": "Execution Parent Recorded",
+      "type": "boolean"
+    },
     "status": {
       "default": "frontier",
       "enum": [

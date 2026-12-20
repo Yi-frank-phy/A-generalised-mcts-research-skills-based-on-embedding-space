@@ -39,7 +39,7 @@ Production App commands:
 ```bash
 python -m dte_backend hook-driver activate
 python -m dte_backend hook-driver init --spec <spec.json> --nodes <committed-nodes.json>
-python -m dte_backend hook-driver step
+python -m dte_backend hook-driver step [--selection-quantile <q>]
 python -m dte_backend hook-driver request --chunk-index <n>
 python -m dte_backend hook-driver resume --run-id <run-id>
 python -m dte_backend hook-driver submit --result <result.json>
@@ -64,6 +64,9 @@ entrypoints are subject to the same production-path restrictions.
 `hook-driver request --chunk-index N`. Re-reading or repeating `step`, `request`,
 or `status` never consumes an attempt or rotates capability. Use `resume` only
 after `init` returns `resume_available` for the same invocation in a new session.
+Optional `--selection-quantile <q>` (`q ∈ [0, 1)`) on `hook-driver step` or
+compatibility `next-episode` supplies an explicit audited quantile for
+categorical Boltzmann selection without changing controller physics.
 
 Use `hook-driver control` for explicit retry, attempt failure/cancellation, run
 cancellation, and synthesis requests. An active attempt cannot be retried:
@@ -111,7 +114,7 @@ Every active node supplied to `hook-driver init` or returned by an Executor must
 - explicit `assumptions`, `evidence`, and `risks` — a `new_understanding` node must be grounded by at least one non-empty assumption, evidence item, or risk, and expected/speculative claims must never be upgraded to observed evidence without new support (no evidence ratcheting);
 - accurate `node_type` (`candidate`, `evidence`, `counterexample`, `merge`) and honest `no_material_change` when execution produced no genuine epistemic shift.
 
-On the `new` release line, the controller embeds **only** `(retrospective_method, epistemic_change_kind, epistemic_change)` against the frozen reference atlas. Keep those fields crisp and distinct from `claim` (do not copy `claim` verbatim into `epistemic_change`). Active producer boundaries (`hook-driver init` / `create_app_run`, `validate_adapter_output`, and `commit_episode_result`) fail closed on missing or blank completed transitions.
+On the `new` release line, the controller embeds **only** `(retrospective_method, epistemic_change_kind, epistemic_change)` against the frozen reference atlas. Keep those fields crisp and distinct from `claim` (do not copy `claim` verbatim into `epistemic_change`). Active producer boundaries (`hook-driver init` / `create_app_run`, `validate_adapter_output`, and `commit_episode_result`) fail closed on missing or blank completed transitions. Default seed scope differs by entrypoint: standalone `runner.py` fallback seeds are problem-independent when `initial_nodes` are omitted, whereas App-native runs pass problem-grounded initial nodes via `--nodes`.
 
 Relation v2 receives only blinded node material and direct evidence; never
 reconstruct or request backend selection, materiality, priority, or
@@ -148,7 +151,19 @@ applicability, or scientific claim. Existing free-text
 `assumptions` and `evidence` remain readable context but are not formal dependency
 edges.
 
-After each valid episode submit, call `hook-driver step` again: the backend, not the main agent, embeds completed transitions against the frozen reference atlas, computes continuous proper-volume displacement, local value `V`, occupancy-derived entropy, Boltzmann reward `SD`, `U = V + SD`, and expansion allocation before returning an Executor grant or a terminal controller action. Normal App operation must not require the main agent to interpret `continue_controller`.
+After each valid episode submit, call `hook-driver step` again: under the
+default `one_action_boltzmann_v1` policy, the backend embeds completed
+transitions against the frozen reference atlas, computes continuous
+proper-volume displacement, local value `V`, occupancy-derived entropy,
+Boltzmann reward `SD`, and `U = V + SD`, selects 1 parent by Boltzmann
+categorical quantile (honoring optional `--selection-quantile <q>` as audited
+input) for up to 1 completed child, recomputes on the replaced frontier after
+every commit, and records immutable execution transitions separately from
+semantic `parent_ids` and merges before returning the next Executor grant or
+terminal controller action. `batch_quota_compat_v1` remains available only as
+an explicit opt-in compatibility mode via `BudgetSpec.allocation_policy`. Normal
+App operation must not require the main agent to interpret
+`continue_controller`.
 
 Before a new Synthesis terminal action, `hook-driver step` may return `role=relation`. Inspect only the granted bounded `relation_payload.candidate_pairs`; one Relation episode contains only node-disjoint pairs, so each node ID appears at most once. Classify each pair exactly once as `equivalent`, `complementary`, `conflict`, or `independent`; return one strict Relation result; submit it; and inspect the backend outcome. The payload marks each pair as blocking or enrichment, but both use the same four semantic outputs. Do not add ungranted pairs, scan the full graph, apply a merge, choose a canonical node, edit Relation artifacts, set readiness, return a correctness/pass/fail verdict, or claim final synthesis. Node-disjointness is a transactional merge-safety invariant, not a verification rule. The backend completely inventories selected-set blockers before readiness and may then schedule only a run-budgeted set of high-value enrichment pairs. `DiscriminatorTaskProposal` is metadata only and is not executed by this workflow.
 
@@ -369,11 +384,15 @@ When the user has not specified a stricter or cheaper budget, use this balanced 
 
 `max_committed_search_nodes` is the primary non-renewable search budget; merged
 nodes still count. `max_iterations` is only a pathological-loop safety cap.
-Keep `allocation_mass_per_iteration` and `max_children_per_iteration` explicit
-for the task. `min_iterations_before_synthesis` is the earliest iteration at
-which the entropy trigger may participate in the continuation gate; it is not a
-promise to spend that many iterations. A gate decision or reasoning-effort
-change cannot enlarge or reset either hard cap.
+`allocation_policy` defaults to `one_action_boltzmann_v1` (1 parent selected by
+Boltzmann categorical quantile for up to 1 completed child, full recomputation
+after every commit); `batch_quota_compat_v1` is opt-in only for separate
+comparison. Keep `allocation_mass_per_iteration` and
+`max_children_per_iteration` explicit for the task.
+`min_iterations_before_synthesis` is the earliest iteration at which the entropy
+trigger may participate in the continuation gate; it is not a promise to spend
+that many iterations. A gate decision or reasoning-effort change cannot enlarge
+or reset either hard cap.
 
 ## Runtime reasoning-effort guidance
 

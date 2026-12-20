@@ -24,6 +24,7 @@
     "entropy_change_threshold": 0.05,
     "entropy_plateau_confirmations": 2,
     "continuation_policy": "bounded_node_yield_v1",
+    "allocation_policy": "one_action_boltzmann_v1",
     "t_max": 1.0
   },
   "allow_self_organized_executor": true,

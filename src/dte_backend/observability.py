@@ -26,6 +26,11 @@ from .episode_models import (
     canonical_json_bytes,
 )
 from .merge import resolve_merge_aliases
+from .models import (
+    CompletedTransitionSnapshot,
+    DTERunSpec,
+    stable_execution_transition_id,
+)
 from .observability_models import (
     AllocationOutcomeRecordV1,
     AttemptObservabilityRecordV1,
@@ -210,6 +215,245 @@ def _isolate_deprecated_epistemic_payloads(payload: dict[str, Any]) -> list[str]
     return limitations
 
 
+_ALLOWED_CHANGE_KINDS = frozenset(
+    {"new_understanding", "sharper_unknown", "no_material_change"}
+)
+
+
+def _raw_transition_snapshot(raw_node: Any) -> dict[str, str] | None:
+    """Extract a canonical completed-transition snapshot dict from raw JSON."""
+
+    if not isinstance(raw_node, Mapping):
+        return None
+    method = " ".join(str(raw_node.get("retrospective_method") or "").split())
+    kind = " ".join(str(raw_node.get("epistemic_change_kind") or "").split())
+    change = " ".join(str(raw_node.get("epistemic_change") or "").split())
+    if not method or kind not in _ALLOWED_CHANGE_KINDS or not change:
+        return None
+    return CompletedTransitionSnapshot(
+        retrospective_method=method,
+        epistemic_change_kind=kind,  # type: ignore[arg-type]
+        epistemic_change=change,
+    ).model_dump(mode="json")
+
+
+def _nonneg_int(value: Any) -> int | None:
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    return None
+
+
+def _backfill_execution_transitions_read_only(payload: dict[str, Any]) -> list[str]:
+    """Deterministically reconstruct execution_transitions in memory only."""
+
+    if "execution_transitions" in payload:
+        return []
+    raw_nodes = payload.get("nodes") if isinstance(payload.get("nodes"), list) else []
+    raw_initial = (
+        payload.get("initial_nodes")
+        if isinstance(payload.get("initial_nodes"), list)
+        else []
+    )
+    nodes_by_id = {
+        node["node_id"]: node
+        for node in raw_nodes
+        if isinstance(node, dict) and isinstance(node.get("node_id"), str)
+    }
+    initial_by_id = {
+        node["node_id"]: node
+        for node in raw_initial
+        if isinstance(node, dict) and isinstance(node.get("node_id"), str)
+    }
+    initial_ids = set(initial_by_id)
+    run_id = payload.get("run_id") if isinstance(payload.get("run_id"), str) else None
+
+    transitions: list[dict[str, Any]] = []
+    seen_transition_ids: set[str] = set()
+    committed_child_ids: set[str] = set()
+
+    episodes = payload.get("episodes") if isinstance(payload.get("episodes"), list) else []
+    for episode in episodes:
+        if not isinstance(episode, dict) or episode.get("role") != "executor":
+            continue
+        committed_attempt_id = episode.get("committed_attempt_id")
+        if not isinstance(committed_attempt_id, str) or not committed_attempt_id:
+            continue
+        attempts = episode.get("attempts")
+        if not isinstance(attempts, list):
+            continue
+        attempt = next(
+            (
+                item
+                for item in attempts
+                if isinstance(item, dict)
+                and item.get("attempt_id") == committed_attempt_id
+                and item.get("status") == "committed"
+            ),
+            None,
+        )
+        if not isinstance(attempt, dict):
+            continue
+        request = attempt.get("request")
+        committed_result = attempt.get("committed_result")
+        if not isinstance(request, dict) or not isinstance(committed_result, dict):
+            continue
+        parent_id = request.get("parent_node_id")
+        structured_output = committed_result.get("structured_output")
+        children = (
+            structured_output.get("nodes")
+            if isinstance(structured_output, dict)
+            else None
+        )
+        if not isinstance(parent_id, str) or not parent_id or not isinstance(children, list):
+            continue
+        executor_payload = request.get("executor_payload")
+        if isinstance(executor_payload, dict) and isinstance(
+            executor_payload.get("parent"), dict
+        ):
+            parent_raw: Any = executor_payload["parent"]
+        else:
+            parent_raw = initial_by_id.get(parent_id) or nodes_by_id.get(parent_id)
+        parent_snapshot = _raw_transition_snapshot(parent_raw)
+        if parent_snapshot is None:
+            continue
+        outcome = attempt.get("commit_outcome")
+        rev_before = (
+            _nonneg_int(outcome.get("graph_revision_before"))
+            if isinstance(outcome, dict)
+            else None
+        )
+        rev_after = (
+            _nonneg_int(outcome.get("graph_revision_after"))
+            if isinstance(outcome, dict)
+            else None
+        )
+        episode_id = (
+            episode.get("episode_id")
+            if isinstance(episode.get("episode_id"), str)
+            else None
+        )
+        attempt_id = (
+            attempt.get("attempt_id")
+            if isinstance(attempt.get("attempt_id"), str)
+            else None
+        )
+        output_hash = (
+            committed_result.get("output_hash")
+            if isinstance(committed_result.get("output_hash"), str)
+            else None
+        )
+        committed_at = (
+            attempt.get("submitted_at")
+            if isinstance(attempt.get("submitted_at"), str)
+            else None
+        )
+        for child in children:
+            if not isinstance(child, dict):
+                continue
+            child_id = child.get("node_id")
+            if not isinstance(child_id, str) or not child_id:
+                continue
+            child_snapshot = _raw_transition_snapshot(child)
+            if child_snapshot is None:
+                continue
+            transition_id = stable_execution_transition_id(
+                run_id=run_id,
+                episode_id=episode_id,
+                parent_node_id=parent_id,
+                child_node_id=child_id,
+            )
+            if transition_id in seen_transition_ids or child_id in committed_child_ids:
+                continue
+            transitions.append(
+                {
+                    "schema_version": "dte-execution-transition.v1",
+                    "transition_id": transition_id,
+                    "run_id": run_id,
+                    "episode_id": episode_id,
+                    "attempt_id": attempt_id,
+                    "output_hash": output_hash,
+                    "graph_revision_before": rev_before,
+                    "graph_revision_after": rev_after,
+                    "parent_node_id": parent_id,
+                    "child_node_id": child_id,
+                    "parent_transition": parent_snapshot,
+                    "child_transition": child_snapshot,
+                    "provenance_status": "committed_execution",
+                    "committed_at": committed_at,
+                }
+            )
+            seen_transition_ids.add(transition_id)
+            committed_child_ids.add(child_id)
+            node = nodes_by_id.get(child_id)
+            if (
+                node is not None
+                and not node.get("execution_parent_recorded")
+                and node.get("executed_parent_id") is None
+            ):
+                node["executed_parent_id"] = parent_id
+                node["execution_parent_recorded"] = True
+
+    inferred_legacy = False
+    for node in raw_nodes:
+        if not isinstance(node, dict):
+            continue
+        child_id = node.get("node_id")
+        if (
+            not isinstance(child_id, str)
+            or not child_id
+            or child_id in initial_ids
+            or child_id in committed_child_ids
+        ):
+            continue
+        child_snapshot = _raw_transition_snapshot(node)
+        if child_snapshot is None:
+            continue
+        parent_ids = node.get("parent_ids")
+        if not isinstance(parent_ids, list):
+            continue
+        for parent_id in parent_ids:
+            if not isinstance(parent_id, str) or not parent_id:
+                continue
+            parent_raw = nodes_by_id.get(parent_id) or initial_by_id.get(parent_id)
+            parent_snapshot = _raw_transition_snapshot(parent_raw)
+            if parent_snapshot is None:
+                continue
+            transition_id = stable_execution_transition_id(
+                run_id=run_id,
+                episode_id="legacy-inferred",
+                parent_node_id=parent_id,
+                child_node_id=child_id,
+            )
+            if transition_id in seen_transition_ids:
+                continue
+            transitions.append(
+                {
+                    "schema_version": "dte-execution-transition.v1",
+                    "transition_id": transition_id,
+                    "run_id": run_id,
+                    "episode_id": "legacy-inferred",
+                    "attempt_id": None,
+                    "output_hash": None,
+                    "graph_revision_before": None,
+                    "graph_revision_after": None,
+                    "parent_node_id": parent_id,
+                    "child_node_id": child_id,
+                    "parent_transition": parent_snapshot,
+                    "child_transition": child_snapshot,
+                    "provenance_status": "legacy_inferred_unverified",
+                    "committed_at": None,
+                }
+            )
+            seen_transition_ids.add(transition_id)
+            inferred_legacy = True
+
+    payload["execution_transitions"] = transitions
+    if inferred_legacy:
+        payload["legacy_provenance_compatibility"] = True
+        return ["execution_transitions:backfilled_with_legacy_inferred_unverified"]
+    return ["execution_transitions:backfilled_from_episodes"]
+
+
 def _load_state_read_only(
     run_dir: str | Path,
 ) -> tuple[
@@ -241,6 +485,50 @@ def _load_state_read_only(
     elif original_schema != "app-run-state.v3":
         payload["state_schema_version"] = "app-run-state.v3"
         reconstructed.append("state_schema_version")
+    raw_spec = payload.get("spec")
+    raw_budget = raw_spec.get("budget") if isinstance(raw_spec, dict) else None
+    if isinstance(raw_budget, dict):
+        missing_max_nodes = "max_committed_search_nodes" not in raw_budget
+        missing_allocation_policy = "allocation_policy" not in raw_budget
+        if missing_max_nodes or missing_allocation_policy:
+            old_hash = hashlib.sha256(canonical_json_bytes(raw_spec)).hexdigest()
+            spec_hash_matches = payload.get("spec_hash") == old_hash
+            if missing_max_nodes and spec_hash_matches:
+                initial_count = sum(
+                    item.get("node_type") != "synthesis"
+                    for item in payload.get("initial_nodes", [])
+                    if isinstance(item, dict)
+                )
+                current_count = sum(
+                    item.get("node_type") != "synthesis"
+                    for item in payload.get("nodes", [])
+                    if isinstance(item, dict)
+                )
+                legacy_envelope = initial_count + (
+                    int(raw_budget.get("max_iterations", 2))
+                    * int(raw_budget.get("max_children_per_iteration", 5))
+                )
+                raw_budget["max_committed_search_nodes"] = min(
+                    100,
+                    max(1, current_count, legacy_envelope),
+                )
+                raw_budget["entropy_plateau_confirmations"] = 1
+                raw_budget["continuation_policy"] = "legacy_entropy_v1"
+                reconstructed.append("budget.max_committed_search_nodes:defaulted_legacy")
+            if missing_allocation_policy:
+                raw_budget["allocation_policy"] = "batch_quota_compat_v1"
+                reconstructed.append(
+                    "budget.allocation_policy:defaulted_batch_quota_compat_v1"
+                )
+            if spec_hash_matches:
+                try:
+                    migrated_spec = DTERunSpec.model_validate(raw_spec)
+                except Exception:
+                    pass
+                else:
+                    payload["spec_hash"] = hashlib.sha256(
+                        canonical_json_bytes(migrated_spec)
+                    ).hexdigest()
     if "spec_hash" not in payload and isinstance(payload.get("spec"), dict):
         payload["spec_hash"] = hashlib.sha256(
             canonical_json_bytes(payload["spec"])
@@ -254,6 +542,7 @@ def _load_state_read_only(
         ).hexdigest()
         reconstructed.append("initial_nodes_hash")
 
+    reconstructed.extend(_backfill_execution_transitions_read_only(payload))
     reconstructed.extend(_isolate_deprecated_epistemic_payloads(payload))
 
     try:
@@ -1373,6 +1662,15 @@ def _build_controller_trajectory(
                     and state.controller_action in {"ready_for_synthesis", "run_complete"}
                     else None
                 ),
+                atlas_identity=record.atlas_identity,
+                allocation_policy=record.allocation_policy,
+                effective_temperature=record.effective_temperature,
+                selection_probabilities=dict(record.selection_probabilities),
+                selection_quantile=record.selection_quantile,
+                selection_quantile_source=record.selection_quantile_source,
+                selected_parent_node_id=record.selected_parent_node_id,
+                values=dict(record.values),
+                realized_returns=dict(record.realized_returns),
             )
         )
     if output:
@@ -1909,6 +2207,15 @@ def build_run_observability_summary(
         limitations.append(
             "the current feedback tail is corrupt and was ignored without repair"
         )
+    legacy_unverified_count = sum(
+        1
+        for item in state.execution_transitions
+        if item.provenance_status == "legacy_inferred_unverified"
+    )
+    if legacy_unverified_count > 0:
+        limitations.append(
+            f"execution_history_provenance:legacy_inferred_unverified:{legacy_unverified_count}"
+        )
 
     terminal_reason = (
         state.terminal_record.reason
@@ -2004,6 +2311,7 @@ def build_run_observability_summary(
                     if "continuation_policy" in raw_budget
                     else None
                 ),
+                allocation_policy=state.spec.budget.allocation_policy,
                 t_max=(
                     state.spec.budget.t_max if "t_max" in raw_budget else None
                 ),

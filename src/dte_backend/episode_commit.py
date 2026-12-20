@@ -17,7 +17,7 @@ from .merge import (
     validate_merge_application_consistency,
     validate_merge_application_relation_provenance,
 )
-from .models import SearchNode
+from .models import ExecutionTransitionRecord, SearchNode, stable_execution_transition_id
 from .relation_models import (
     MergeApplicationRecord,
     RelationCandidate,
@@ -26,7 +26,7 @@ from .relation_models import (
     stable_relation_id,
 )
 from .telemetry import EpisodeEventLog
-from .transition_state import require_completed_transition
+from .transition_state import require_completed_transition, snapshot_completed_transition
 
 
 CONTROLLER_OWNED_FIELDS = frozenset(
@@ -44,6 +44,8 @@ CONTROLLER_OWNED_FIELDS = frozenset(
         "uncertainty",
         "ucb_score",
         "expansion_budget",
+        "executed_parent_id",
+        "execution_parent_recorded",
         "allocation",
         "committed_graph_revision",
         "graph_revision",
@@ -77,6 +79,7 @@ class EpisodeGraph:
     relation_candidates: list[RelationCandidate] = field(default_factory=list)
     relation_ledger: list[RelationRecord] = field(default_factory=list)
     merge_applications: list[MergeApplicationRecord] = field(default_factory=list)
+    execution_transitions: list[ExecutionTransitionRecord] = field(default_factory=list)
     epistemic_ledger: EpistemicLedgerV1 = field(default_factory=EpistemicLedgerV1)
 
     def __post_init__(self) -> None:
@@ -101,6 +104,7 @@ class EpisodeGraph:
             "relation_candidates": [item.model_dump(mode="json") for item in self.relation_candidates],
             "relation_ledger": [item.model_dump(mode="json") for item in self.relation_ledger],
             "merge_applications": [item.model_dump(mode="json") for item in self.merge_applications],
+            "execution_transitions": [item.model_dump(mode="json") for item in self.execution_transitions],
             "epistemic_ledger": self.epistemic_ledger.model_dump(mode="json"),
         }
 
@@ -645,10 +649,21 @@ def commit_episode_result(
         except ValueError as exc:
             return reject(str(exc))
 
+    try:
+        parent_snapshot = snapshot_completed_transition(parent)
+    except ValueError as exc:
+        return reject(str(exc))
+
     # Copy first; only the final assignments mutate the caller-visible graph.
+    committed_at = datetime.now(timezone.utc).isoformat()
+    revision_before = graph.revision
+    revision_after = revision_before + 1
     try:
         next_nodes = deepcopy(graph.nodes)
         next_revisions = dict(graph.node_revisions)
+        next_execution_transitions = deepcopy(graph.execution_transitions)
+        seen_transition_ids = {item.transition_id for item in next_execution_transitions}
+        seen_child_ids = {item.child_node_id for item in next_execution_transitions}
         next_parent = next(node for node in next_nodes if node.node_id == request.parent_node_id)
         next_parent.status = "closed"
         next_parent.expansion_budget = 0
@@ -661,8 +676,43 @@ def commit_episode_result(
                     *next_parent.coverage_ids,
                 }
             )
-            next_nodes.append(SearchNode.model_validate(candidate_payload))
+            candidate_payload["executed_parent_id"] = request.parent_node_id
+            candidate_payload["execution_parent_recorded"] = True
+            child_node = SearchNode.model_validate(candidate_payload)
+            child_snapshot = snapshot_completed_transition(candidate)
+            transition_id = stable_execution_transition_id(
+                run_id=request.run_id,
+                episode_id=request.episode_id,
+                parent_node_id=request.parent_node_id,
+                child_node_id=candidate.node_id,
+            )
+            if transition_id in seen_transition_ids:
+                return reject(f"duplicate execution transition ID: {transition_id}")
+            if candidate.node_id in seen_child_ids:
+                return reject(
+                    f"child node already has an execution transition record: {candidate.node_id}"
+                )
+            next_nodes.append(child_node)
             next_revisions[candidate.node_id] = 0
+            next_execution_transitions.append(
+                ExecutionTransitionRecord(
+                    transition_id=transition_id,
+                    run_id=request.run_id,
+                    episode_id=request.episode_id,
+                    attempt_id=request.attempt_id,
+                    output_hash=result.output_hash,
+                    graph_revision_before=revision_before,
+                    graph_revision_after=revision_after,
+                    parent_node_id=request.parent_node_id,
+                    child_node_id=candidate.node_id,
+                    parent_transition=parent_snapshot,
+                    child_transition=child_snapshot,
+                    provenance_status="committed_execution",
+                    committed_at=committed_at,
+                )
+            )
+            seen_transition_ids.add(transition_id)
+            seen_child_ids.add(candidate.node_id)
     except Exception as exc:
         return reject(f"Executor graph construction failed: {exc}")
 
@@ -673,17 +723,17 @@ def commit_episode_result(
             result=result,
             bundle=result.structured_output.epistemic_contributions,
             authorized_node_ids={request.parent_node_id, *candidate_ids},
-            committed_at=datetime.now(timezone.utc).isoformat(),
+            committed_at=committed_at,
             context=epistemic_context,
         )
     except ValueError as exc:
         return reject(f"epistemic contribution rejected: {exc}")
 
-    revision_before = graph.revision
     graph.nodes = next_nodes
     graph.node_revisions = next_revisions
+    graph.execution_transitions = next_execution_transitions
     graph.epistemic_ledger = next_epistemic_ledger
-    graph.revision = revision_before + 1
+    graph.revision = revision_after
     # Preserve the legacy caller-visible parent reference after the atomic
     # replacement succeeds. No external object is touched on rejection.
     parent.status = "closed"

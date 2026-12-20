@@ -10,12 +10,13 @@ from .controller_value import (
     _edge_proper_volume_returns,
     _proper_volume_values_from_sparse,
 )
-from .models import SearchNode
+from .models import ExecutionTransitionRecord, SearchNode
 from .space_distribution import _node_reward_sd_from_volumes
 from .space_geometry import _linf_distance_matrix
 from .transition_state import (
     canonical_transition_text,
-    embed_transition_nodes,
+    canonical_transition_text_from_snapshot,
+    embed_transition_texts,
     require_completed_transition,
 )
 
@@ -34,6 +35,9 @@ class FrontierControllerState:
     transition_embeddings: np.ndarray
     value_source: str = "proper_volume_history"
     sd_source: str = "proper_volume_boltzmann_reward"
+    atlas_identity: str = ""
+    atlas_graph_k: int | None = None
+    realized_return_transition_ids: tuple[str, ...] = ()
 
     @property
     def log_density(self) -> np.ndarray:
@@ -59,6 +63,7 @@ def score_frontier(
     atlas: FrozenReferenceAtlas,
     provider: object,
     volume_bandwidth: float = 1.0,
+    execution_transitions: Sequence[ExecutionTransitionRecord] | None = None,
 ) -> FrontierControllerState:
     if not live_nodes:
         raise ValueError("live frontier must be non-empty")
@@ -69,24 +74,52 @@ def score_frontier(
         require_completed_transition(node)
 
     prepared = prepared_atlas_geometry(atlas)
-    edges = _collect_valid_history_edges(graph_nodes)
 
-    unique_nodes: list[SearchNode] = []
+    unique_texts: list[str] = []
     text_to_index: dict[str, int] = {}
 
-    def intern(node: SearchNode) -> int:
-        key = canonical_transition_text(node)
+    def intern_text(key: str) -> int:
         idx = text_to_index.get(key)
         if idx is None:
-            idx = len(unique_nodes)
+            idx = len(unique_texts)
             text_to_index[key] = idx
-            unique_nodes.append(node)
+            unique_texts.append(key)
         return idx
 
-    live_indices = [intern(node) for node in live_nodes]
-    edge_pairs = [(intern(parent), intern(child)) for parent, child in edges]
+    live_indices = [intern_text(canonical_transition_text(node)) for node in live_nodes]
+    if execution_transitions is not None:
+        seen_ids: set[str] = set()
+        for record in execution_transitions:
+            if record.transition_id in seen_ids:
+                raise ValueError(f"duplicate execution transition ID: {record.transition_id}")
+            seen_ids.add(record.transition_id)
+        active_records = [
+            record
+            for record in execution_transitions
+            if record.provenance_status == "committed_execution"
+        ]
+        edge_pairs = [
+            (
+                intern_text(canonical_transition_text_from_snapshot(record.parent_transition)),
+                intern_text(canonical_transition_text_from_snapshot(record.child_transition)),
+            )
+            for record in active_records
+        ]
+        transition_ids = tuple(record.transition_id for record in active_records)
+        value_source = "proper_volume_execution_history"
+    else:
+        edges = _collect_valid_history_edges(graph_nodes)
+        edge_pairs = [
+            (
+                intern_text(canonical_transition_text(parent)),
+                intern_text(canonical_transition_text(child)),
+            )
+            for parent, child in edges
+        ]
+        transition_ids = tuple(f"{parent.node_id}->{child.node_id}" for parent, child in edges)
+        value_source = "proper_volume_history"
 
-    unique_embeddings = embed_transition_nodes(unique_nodes, provider)
+    unique_embeddings = embed_transition_texts(unique_texts, provider)
     unique_sparse, unique_profiles = prepared.project_queries(unique_embeddings)
 
     live_embeddings = unique_embeddings[live_indices]
@@ -154,4 +187,8 @@ def score_frontier(
         volume_bandwidth=scale,
         realized_returns=realized,
         transition_embeddings=live_embeddings,
+        value_source=value_source,
+        atlas_identity=atlas.identity,
+        atlas_graph_k=atlas.graph_k,
+        realized_return_transition_ids=transition_ids,
     )

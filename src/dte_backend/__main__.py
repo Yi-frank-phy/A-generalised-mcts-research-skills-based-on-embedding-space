@@ -233,7 +233,14 @@ def cmd_next_episode(args: argparse.Namespace) -> None:
         max_retries=args.max_retries,
         selected_by=args.selected_by,
     )
-    _print_model(next_app_episode(args.run_dir, runtime_limits=limits, profile=args.profile))
+    _print_model(
+        next_app_episode(
+            args.run_dir,
+            runtime_limits=limits,
+            profile=args.profile,
+            selection_quantile=args.selection_quantile,
+        )
+    )
 
 
 def cmd_submit_episode_result(args: argparse.Namespace) -> None:
@@ -368,7 +375,12 @@ def cmd_hook_driver(args: argparse.Namespace) -> None:
                 replay_of_run_id=args.replay_of_run_id,
             )
         elif operation == "step":
-            receipt = step_session(session_id, turn_id, capability)
+            receipt = step_session(
+                session_id,
+                turn_id,
+                capability,
+                selection_quantile=args.selection_quantile,
+            )
         elif operation == "request":
             receipt = request_chunk_session(
                 session_id,
@@ -501,6 +513,12 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["legacy-explicit", "native-guided", "native-autonomous"],
         default="native-autonomous",
     )
+    next_episode.add_argument(
+        "--selection-quantile",
+        type=float,
+        default=None,
+        help="optional deterministic quantile in [0, 1) for one-action Boltzmann selection",
+    )
     next_episode.set_defaults(func=cmd_next_episode)
 
     submit = sub.add_parser("submit-episode-result", help="validate and commit one complete EpisodeResult")
@@ -625,7 +643,13 @@ def build_parser() -> argparse.ArgumentParser:
     driver_init.add_argument("--invocation-nonce")
     driver_init.add_argument("--replay-of-run-id")
 
-    driver_sub.add_parser("step")
+    driver_step = driver_sub.add_parser("step")
+    driver_step.add_argument(
+        "--selection-quantile",
+        type=float,
+        default=None,
+        help="optional deterministic quantile in [0, 1) for one-action Boltzmann selection",
+    )
 
     driver_request = driver_sub.add_parser(
         "request",

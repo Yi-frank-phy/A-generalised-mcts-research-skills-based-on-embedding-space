@@ -7,6 +7,7 @@ state defined by docs/PHYSICS.md.
 
 from __future__ import annotations
 from collections import OrderedDict
+from collections.abc import Sequence
 from copy import deepcopy
 import math
 from pathlib import Path
@@ -16,7 +17,7 @@ import weakref
 from .cache import DTECache, EmbeddingCacheNamespace
 from .context_envelope import semantic_embedding_text
 from .embedding import EmbeddingProvider, GeminiEmbedding2Provider, HashEmbeddingProvider
-from .models import SearchNode
+from .models import ExecutionTransitionRecord, SearchNode
 from .new_controller import FrozenReferenceAtlas, FrontierControllerState, freeze_reference_atlas, score_frontier
 from .reference_atlas import combined_reference_nodes
 from .transition_state import canonical_transition_text, require_completed_transition
@@ -309,6 +310,7 @@ def estimate_frontier_kde_state(
     graph_k: int = 2,
     volume_bandwidth: float = 1.0,
     reference_roots: list[SearchNode] | None = None,
+    execution_transitions: Sequence[ExecutionTransitionRecord] | None = None,
 ) -> tuple[list[SearchNode], FrontierControllerState]:
     """Score live completed transitions on a frozen method-space atlas."""
 
@@ -353,6 +355,7 @@ def estimate_frontier_kde_state(
         atlas=atlas,
         provider=transition_provider,
         volume_bandwidth=volume_bandwidth,
+        execution_transitions=execution_transitions,
     )
     for node, embedding, value, rho, sd, ucb in zip(
         frontier,

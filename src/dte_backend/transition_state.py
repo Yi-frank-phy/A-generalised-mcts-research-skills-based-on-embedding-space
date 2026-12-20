@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 import re
+from typing import Any
 
 import numpy as np
 
@@ -15,12 +17,51 @@ _ALLOWED_CHANGE_KINDS = {
     "no_material_change",
 }
 
-_PLACEHOLDER_PATTERNS = (
-    re.compile(r"\bfixture method\b", re.IGNORECASE),
-    re.compile(r"\bfixture epistemic change\b", re.IGNORECASE),
-    re.compile(r"\bplaceholder\b", re.IGNORECASE),
-    re.compile(r"\btodo\b", re.IGNORECASE),
-    re.compile(r"\btbd\b", re.IGNORECASE),
+_EDGE_PUNCTUATION = ":;.,!?-\u2013\u2014_~* \t\n\r"
+_OUTER_WRAPPERS = (
+    ("[", "]"),
+    ("(", ")"),
+    ("<", ">"),
+    ("{", "}"),
+    ('"', '"'),
+    ("'", "'"),
+    ("`", "`"),
+)
+_PUNCTUATION_ONLY_RE = re.compile(r"[\s.\-_?~*!/:;()\[\]{}<>`'\"+=|,\\]+")
+
+_UNAMBIGUOUS_PLACEHOLDER_PATTERNS = (
+    re.compile(
+        r"^(?:todo|tbd|tba|fixme|xxx|wip|placeholder|n/?a|none|null|nil|stub|dummy|pending|empty|untitled)$",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^(?:todo|tbd|tba|fixme|xxx)\s*(?:[:\-\u2013\u2014]+\s*)?(?:fill(?:\s+in)?|add|complete|replace|update|write|finish|expand|tbd|tba|later|here|me|this|details?)?$",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^(?:todo|tbd|tba|fixme)\s*[:\-\u2013\u2014]\s*\S+.*$",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^placeholder(?:\s+(?:text|value|content|claim|rationale|method|change|epistemic\s+change|entry|node|summary|description|string|item|output|result))?$",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^to\s+be\s+(?:determined|decided|filled(?:\s+in)?|added|completed|written|done|supplied|provided|confirmed)$",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^(?:fill|insert|add|put|replace|write)\s+(?:in\s+)?(?:this|here|me|later|content|text|claim|rationale|method|epistemic\s+change|details?|placeholder)(?:\s+(?:here|later))?$",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^(?:coming\s+soon|lorem\s+ipsum(?:\s+dolor\s+sit\s+amet)?|not\s+applicable|no\s+content|nothing\s+here)$",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^fixture\s+(?:method|epistemic\s+change)(?:\s+for\b.*)?$",
+        re.IGNORECASE,
+    ),
 )
 
 EXECUTOR_NODE_GENERATION_REQUIREMENTS: tuple[str, ...] = (
@@ -32,8 +73,50 @@ EXECUTOR_NODE_GENERATION_REQUIREMENTS: tuple[str, ...] = (
 )
 
 
+@dataclass(frozen=True)
+class NodeContentAudit:
+    """Structured separation between fatal submission errors and advisory warnings."""
+
+    errors: tuple[str, ...] = ()
+    warnings: tuple[str, ...] = ()
+
+    @property
+    def is_valid(self) -> bool:
+        return not self.errors
+
+    def all_issues(self) -> list[str]:
+        return [*self.errors, *self.warnings]
+
+
 def _clean(value: str | None) -> str:
     return " ".join(str(value or "").split())
+
+
+def _normalize_placeholder_candidate(value: str | None) -> str:
+    candidate = _clean(value)
+    while candidate:
+        unwrapped = candidate
+        for left, right in _OUTER_WRAPPERS:
+            if len(unwrapped) >= 2 and unwrapped.startswith(left) and unwrapped.endswith(right):
+                unwrapped = _clean(unwrapped[len(left) : -len(right)])
+        if unwrapped == candidate:
+            break
+        candidate = unwrapped
+    return _clean(candidate.strip(_EDGE_PUNCTUATION))
+
+
+def is_unambiguous_placeholder(value: str | None) -> bool:
+    """Return True only for unambiguous placeholder-only or punctuation-only boilerplate."""
+
+    cleaned = _clean(value)
+    if not cleaned:
+        return False
+    if _PUNCTUATION_ONLY_RE.fullmatch(cleaned):
+        return True
+    normalized = _normalize_placeholder_candidate(cleaned)
+    if not normalized:
+        return True
+    return any(pattern.fullmatch(normalized) for pattern in _UNAMBIGUOUS_PLACEHOLDER_PATTERNS)
 
 
 def require_completed_transition(node: SearchNode) -> tuple[str, str, str]:
@@ -47,34 +130,40 @@ def require_completed_transition(node: SearchNode) -> tuple[str, str, str]:
     return method, kind, change
 
 
-def audit_node_content_sufficiency(node: SearchNode) -> list[str]:
-    """Return deterministic deficiency codes/messages for shallow or hollow nodes."""
+def audit_node_content(node: Any) -> NodeContentAudit:
+    """Classify node content deficiencies into fatal submission errors and advisory warnings."""
 
-    issues: list[str] = []
+    errors: list[str] = []
+    warnings: list[str] = []
     try:
         method, kind, change = require_completed_transition(node)
     except ValueError as exc:
-        issues.append(f"invalid_completed_transition: {exc}")
+        errors.append(f"invalid_completed_transition: {exc}")
         method = _clean(getattr(node, "retrospective_method", None))
         kind = _clean(getattr(node, "epistemic_change_kind", None))
         change = _clean(getattr(node, "epistemic_change", None))
 
+    claim = _clean(getattr(node, "claim", None))
+    if not claim:
+        errors.append("missing_claim: claim must be non-empty")
+
     rationale = _clean(getattr(node, "rationale", None))
     if not rationale:
-        issues.append("missing_rationale: rationale must explain how the executed move leads to claim")
+        errors.append("missing_rationale: rationale must explain how the executed move leads to claim")
 
     for field_name, value in (
+        ("claim", claim),
+        ("rationale", rationale),
         ("retrospective_method", method),
         ("epistemic_change", change),
     ):
-        if value and any(pattern.search(value) for pattern in _PLACEHOLDER_PATTERNS):
-            issues.append(
-                f"placeholder_{field_name}: {field_name} contains placeholder or fixture boilerplate"
+        if value and is_unambiguous_placeholder(value):
+            errors.append(
+                f"placeholder_{field_name}: {field_name} contains unambiguous placeholder or fixture boilerplate"
             )
 
-    claim = _clean(getattr(node, "claim", None))
     if claim and change and claim.casefold() == change.casefold():
-        issues.append(
+        warnings.append(
             "epistemic_change_copies_claim: epistemic_change must describe the epistemic shift, not copy claim verbatim"
         )
 
@@ -83,11 +172,36 @@ def audit_node_content_sufficiency(node: SearchNode) -> list[str]:
         evidence = [_clean(item) for item in getattr(node, "evidence", ()) if _clean(item)]
         risks = [_clean(item) for item in getattr(node, "risks", ()) if _clean(item)]
         if not assumptions and not evidence and not risks:
-            issues.append(
-                "ungrounded_new_understanding: new_understanding requires at least one non-empty assumption, evidence item, or risk"
+            warnings.append(
+                "ungrounded_new_understanding: new_understanding has no populated assumptions, evidence, or risks"
             )
 
-    return issues
+    for list_field in ("assumptions", "evidence", "risks"):
+        items = getattr(node, list_field, ())
+        if any(is_unambiguous_placeholder(item) for item in items):
+            warnings.append(
+                f"placeholder_{list_field}: {list_field} contains unambiguous placeholder item"
+            )
+
+    return NodeContentAudit(errors=tuple(errors), warnings=tuple(warnings))
+
+
+def audit_node_content_sufficiency(node: Any) -> list[str]:
+    """Return deterministic deficiency codes/messages for shallow or hollow nodes."""
+
+    return audit_node_content(node).all_issues()
+
+
+def require_substantive_child_content(node: Any) -> NodeContentAudit:
+    """Enforce fatal content checks for newly generated child submissions."""
+
+    audit = audit_node_content(node)
+    if audit.errors:
+        node_id = getattr(node, "node_id", "<unknown>")
+        raise ValueError(
+            f"child {node_id!r} failed content validation: {'; '.join(audit.errors)}"
+        )
+    return audit
 
 
 def canonical_transition_text(node: SearchNode) -> str:

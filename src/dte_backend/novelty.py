@@ -168,33 +168,7 @@ class _CachedTransitionProvider:
                 resolved[text] = validated
                 new_entries[text] = list(validated)
 
-            snapshot = deepcopy(self._cache.__dict__)
-            raw_path = getattr(self._cache, "path", None)
-            path = Path(raw_path) if raw_path is not None else None
-            existed = bool(path is not None and path.exists())
-            contents = path.read_bytes() if existed and path is not None else None
-            raw_db_path = getattr(self._cache, "transition_db_path", None)
-            db_path = Path(raw_db_path) if raw_db_path is not None else None
-            db_existed = bool(db_path is not None and db_path.exists())
-            db_contents = db_path.read_bytes() if db_existed and db_path is not None else None
-            try:
-                self._cache.set_transition_embeddings(new_entries, namespace=self._namespace)
-            except Exception:
-                self._cache.__dict__.clear()
-                self._cache.__dict__.update(deepcopy(snapshot))
-                if path is not None:
-                    if existed:
-                        assert contents is not None
-                        path.write_bytes(contents)
-                    elif path.exists():
-                        path.unlink()
-                if db_path is not None:
-                    if db_existed:
-                        assert db_contents is not None
-                        db_path.write_bytes(db_contents)
-                    elif db_path.exists():
-                        db_path.unlink()
-                raise
+            self._cache.set_transition_embeddings(new_entries, namespace=self._namespace)
 
         return [list(resolved[text]) for text in texts]
 

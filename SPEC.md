@@ -99,7 +99,7 @@ EpisodeRequest -> EpisodeResult
 
 The backend owns request grants, revisions, role, parent selection, maximum returned children, allowed output schema, deadlines, and commit validation.
 
-Executor grants explicitly require completed-transition data plus substantive `claim`, `rationale`, `assumptions`, `evidence`, `risks`, and anti-ratchet discipline for every proposed child. Active producer boundaries reject missing or blank required fields, and model-authored results cannot pre-authorize controller metrics or graph revisions.
+Executor grants explicitly require completed-transition data plus substantive `claim`, `rationale`, `assumptions`, `evidence`, `risks`, and anti-ratchet discipline for every proposed child. Active producer boundaries reject missing or blank required fields, and model-authored results cannot pre-authorize controller metrics or graph revisions. Specifically, newly submitted Executor children validated through `validate_adapter_output` and `commit_episode_result` fail closed when `claim`, `rationale`, `retrospective_method`, or `epistemic_change` is blank or unambiguous placeholder-only boilerplate; softer diagnostics (such as verbatim `claim`/`epistemic_change` duplication, `new_understanding` without populated `assumptions`/`evidence`/`risks`, or placeholder items in optional lists) are emitted as advisory warnings rather than commit blockers. Legitimate negative results, honest `no_material_change`, valid technical uses of words such as `"placeholder"`, the canonical three-field transition embedding, and historical persisted runs remain preserved.
 
 Runtime thread IDs, response IDs, subagent traces, and compaction summaries are observability metadata rather than graph facts.
 

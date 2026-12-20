@@ -42,6 +42,23 @@ def _volume_profile(radii: np.ndarray, volumes: np.ndarray) -> tuple[np.ndarray,
     )
 
 
+def _evaluate_volume_profile(
+    profile_r: np.ndarray,
+    profile_v: np.ndarray,
+    query_radii: np.ndarray,
+) -> np.ndarray:
+    return np.asarray(
+        np.interp(
+            query_radii,
+            profile_r,
+            profile_v,
+            left=0.0,
+            right=float(profile_v[-1]),
+        ),
+        dtype=float,
+    )
+
+
 def intrinsic_proper_volume_at_radii(
     radii: np.ndarray,
     cell_volumes: np.ndarray,
@@ -52,16 +69,7 @@ def intrinsic_proper_volume_at_radii(
     if not np.isfinite(query).all() or np.any(query < 0.0):
         raise ValueError("query_radii must be finite and non-negative")
     profile_r, profile_v = _volume_profile(radii, cell_volumes)
-    return np.asarray(
-        np.interp(
-            query,
-            profile_r,
-            profile_v,
-            left=0.0,
-            right=float(profile_v[-1]),
-        ),
-        dtype=float,
-    )
+    return _evaluate_volume_profile(profile_r, profile_v, query)
 
 
 def intrinsic_proper_volume_at_radius(

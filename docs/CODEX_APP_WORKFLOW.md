@@ -11,8 +11,7 @@ python -m dte_backend strict-run \
   --mode real \
   --spec <run_spec.json> \
   --out-dir artifacts/session \
-  --cache-path .dte_cache/cache.json \
-  --judge-command "python scripts/codex_judge_adapter.py"
+  --cache-path .dte_cache/cache.json
 ```
 
 In Codex App / Work, the only native production path is the Hook-enforced
@@ -28,11 +27,11 @@ python -m dte_backend hook-driver submit --result <result.json>
 python -m dte_backend hook-driver handoff
 ```
 
-The model-facing main agent must not manually replay Judge → controller → Executor → Relation, hand-compute controller fields, claim algorithmic convergence, mutate the graph, or commit synthesis. It may supervise the production backend and issue a synthesis request through its validated command interface when `OperatorPolicy` authorizes it. Standalone role commands and guards are development interfaces, not a second production mode.
+The model-facing main agent must not manually replay controller → Executor → Relation, hand-compute controller fields, claim algorithmic convergence, mutate the graph, or commit synthesis. It may supervise the production backend and issue a synthesis request through its validated command interface when `OperatorPolicy` authorizes it. Standalone role commands and guards are development interfaces, not a second production mode.
 
 The transport-neutral `EpisodeRequest -> EpisodeResult` boundary is enforced by
 the Hook execution contract plus the backend commit boundary for App-native
-Judge, Executor, and Relation roles. A free-form model-orchestrated harness
+Executor and Relation roles. A free-form model-orchestrated harness
 remains non-production because it bypasses the persistent lifecycle and commit
 boundary.
 
@@ -47,11 +46,16 @@ cryptographic knowledge of provider internals.
 The request records only `fresh_context_required`; verification is a committed
 runtime fact. Model output cannot self-assert `backend_verified`.
 
-Judge requests use opaque aliases and omit controller/synthesis state.
 Relation v2 requests contain blinded node material only; selection membership,
-materiality, priority, candidate reason, and Judge evaluations remain
-backend-only. Executor sees only its granted parent, run goal/constraints,
-source allowlist, and role contract.
+materiality, priority, and candidate reason remain backend-only. Executor sees
+only its granted parent, run goal/constraints, explicit node-generation
+requirements, source allowlist, and role contract.
+
+Every active node supplied to `hook-driver init` or returned by an Executor
+must carry a valid, non-blank completed research transition
+(`retrospective_method`, `epistemic_change_kind`, `epistemic_change`) plus
+substantive `claim`, `rationale`, `assumptions`, `evidence`, and `risks` without
+placeholder text, verbatim claim copying, or evidence ratcheting.
 
 `hook-driver init` uses an atomic deterministic invocation key. A duplicate
 returns the existing run. Use `--replay-of-run-id <run-id>` for an explicit
@@ -62,10 +66,9 @@ whether model work was reused or rerun.
 
 | Component | May do | Must not do |
 |---|---|---|
-| DTE backend | validate the RunSpec; own graph state; invoke bounded adapters; compute Judge/controller state, entropy, UCB, and allocation; apply accepted mutations; stop; select and commit synthesis | delegate outer-control decisions to a model-facing agent |
+| DTE backend | validate the RunSpec and completed transitions; own graph state; invoke bounded adapters; compute proper-volume geometry, occupancy, entropy, reward SD, UCB, and allocation; apply accepted mutations; stop; select and commit synthesis | delegate outer-control decisions to a model-facing agent |
 | Main agent | start and supervise the backend; display and summarize artifacts; ask user questions; submit a synthesis request when `OperatorPolicy` authorizes it | advance the state machine outside the backend; allocate; directly mutate graph/controller state; claim convergence; commit synthesis |
-| Judge adapter | return validated observable scores, reasoning, and risks | allocate, mutate, expand, or stop |
-| Executor adapter | return validated child SearchNodes for a granted expansion | pre-fill controller fields, mutate graph storage, or synthesize |
+| Executor adapter | return validated child SearchNodes with completed transitions for a granted expansion | pre-fill controller fields, mutate graph storage, or synthesize |
 | Relation adapter | return a validated semantic classification or discriminator proposal | apply a merge or delete graph state |
 | User | delegate operator authority and explicitly request interruption after reviewing observable state | impersonate controller convergence; an interruption remains distinct from entropy convergence |
 
@@ -84,11 +87,10 @@ Mock adapters and hash geometry are allowed only for smoke or explicitly degrade
 python -m dte_backend strict-run \
   --mode smoke \
   --spec examples/run_spec.json \
-  --out-dir artifacts/smoke-strict \
-  --judge-command "python examples/mock_judge_adapter.py"
+  --out-dir artifacts/smoke-strict
 ```
 
-Real mode requires a real Judge command, a cache path, Gemini geometry at dimension 3072, and `GEMINI_API_KEY` or `GOOGLE_API_KEY`.
+Real mode requires a cache path, Gemini geometry at dimension 3072, and `GEMINI_API_KEY` or `GOOGLE_API_KEY`.
 
 ## Observation surface
 
@@ -147,7 +149,7 @@ Targeted synthesis uses `"scope": "node_ids"` and a non-empty `"node_ids"` list.
 
 The backend polls only at safe points:
 
-1. after a complete Judge/EvolutionController/allocation checkpoint; or
+1. after a complete EvolutionController/allocation checkpoint; or
 2. after an already-started node expansion has returned complete Executor output, passed validation, and committed that node-level result.
 
 It does not kill an in-flight oracle, consume partial output, skip an Executor guard, or interpret the request as convergence. A direct user request records `user_interrupted_for_synthesis`; an authorized main-agent request records `main_agent_requested_synthesis`. Neither is `entropy_plateau`, and the two actors are never silently remapped.
@@ -157,7 +159,7 @@ It does not kill an in-flight oracle, consume partial output, skip an Executor g
 There are two separate cache layers:
 
 - Model-serving prefix cache: keep `prompts/DTE_STATIC_PREFIX.md` first, the role prompt second, and dynamic JSON last.
-- DTE semantic cache: key embeddings and Judge results by canonical node content plus provider/model/dimension/rubric/prompt/schema namespaces.
+- DTE semantic cache: key embeddings by canonical transition text plus provider/model/dimension/prompt/schema namespaces.
 
 Do not put volatile logs, timestamps, paths, git state, controller metrics, or transient summaries into semantic identity. Real runs should use one explicit `--cache-path` for the project/session.
 
@@ -167,7 +169,6 @@ These commands validate individual boundaries for development, fixtures, and smo
 
 ```bash
 python hooks/dte_guard.py spec examples/run_spec.json
-python hooks/dte_guard.py judge --nodes examples/frontier_nodes.json --output examples/judge_output.json
 python hooks/dte_guard.py relation --nodes examples/frontier_nodes.json --output examples/relation_output.json
 python hooks/dte_guard.py executor --parent examples/executor_parent.json --output examples/executor_output.json --child-count 1
 ```
@@ -178,7 +179,7 @@ For App-native Relation output, pass the exact granted request instead of a free
 python hooks/dte_guard.py relation --request <request.json> --output <result.json>
 ```
 
-The standalone `judge-oracle`, `relation-oracle`, `validate-executor`, and flexible `run` helpers are not production outer controllers. A main agent must not compose them into a manual real-run state machine.
+The standalone `relation-oracle`, `validate-executor`, and flexible `run` helpers are not production outer controllers. A main agent must not compose them into a manual real-run state machine.
 
 ## Handoff after completion
 

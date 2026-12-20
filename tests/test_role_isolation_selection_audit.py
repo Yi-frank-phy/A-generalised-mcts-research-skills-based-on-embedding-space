@@ -274,7 +274,15 @@ def test_every_unselected_fixture_node_gets_counterfactual_disposition(tmp_path)
         tmp_path / "dispositions",
         spec,
         [
-            node.model_copy(update={"score": None, "status": "frontier"})
+            node.model_copy(
+                update={
+                    "score": None,
+                    "status": "frontier",
+                    "retrospective_method": node.retrospective_method or f"fixture transition {node.node_id}",
+                    "epistemic_change_kind": node.epistemic_change_kind or "sharper_unknown",
+                    "epistemic_change": node.epistemic_change or f"recorded fixture state for {node.node_id}",
+                }
+            )
             for node in nodes
         ],
         run_id="dispositions",

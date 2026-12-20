@@ -1,6 +1,7 @@
 """Entropy-matched radial distribution for the new controller."""
 
 from __future__ import annotations
+import math
 import numpy as np
 from .space_measure import intrinsic_cell_volumes, volume_reward_statistics
 
@@ -41,37 +42,126 @@ def entropy_of_density(probabilities: np.ndarray, volumes: np.ndarray) -> float:
     return float(-np.sum(p[mask] * np.log(p[mask] / v[mask])))
 
 
-def temperature_for_entropy(radii: np.ndarray, volumes: np.ndarray, target_entropy: float) -> float:
+def _solve_boltzmann_for_entropy(
+    radii: np.ndarray,
+    volumes: np.ndarray,
+    target_entropy: float,
+) -> tuple[float, np.ndarray]:
     r, v = _phase_space(radii, volumes)
     target = float(target_entropy)
     if not np.isfinite(target) or np.allclose(r, r[0]):
         raise ValueError("target entropy and radii must define a nontrivial phase space")
-    def h(temp: float) -> float:
-        return entropy_of_density(boltzmann_distribution(r, temp, v), v)
+
+    log_v = np.log(v)
+    r_shift = r - float(r.min())
+    max_entropy = math.log(float(v.sum()))
+
+    def eval_state(temp: float) -> tuple[float, float, np.ndarray]:
+        inv_t = 1.0 / temp
+        logw = log_v - r_shift * inv_t
+        max_logw = float(logw.max())
+        weights = np.exp(logw - max_logw)
+        total = float(weights.sum())
+        probs = weights / total
+        mean_r = float(np.dot(probs, r_shift))
+        # -sum p log(p/v) = max_logw + log(sum exp(logw - max_logw)) + E_p[r_shift] / T
+        h_val = max_logw + math.log(total) + mean_r * inv_t
+        diff = r_shift - mean_r
+        var_r = float(np.dot(probs, diff * diff))
+        dh_val = var_r * inv_t * inv_t * inv_t
+        return h_val, dh_val, probs
+
     tolerance = 1e-10
+    solve_tol = 1e-12
     low = 1e-8
-    cold = h(low)
+    cold, _, cold_probs = eval_state(low)
     if target < cold - tolerance:
         raise ValueError("target_entropy is below the cold-limit entropy")
     if abs(target - cold) <= tolerance:
-        return low
-    if target > np.log(np.sum(v)) + tolerance:
+        return low, cold_probs
+    if target > max_entropy + tolerance:
         raise ValueError("target_entropy exceeds the local phase-space maximum")
+
     high = 1.0
-    while h(high) < target - tolerance and high < 1e16:
+    high_h, _, high_probs = eval_state(high)
+    while high_h < target - tolerance and high < 1e16:
         high *= 2.0
-    if h(high) < target - tolerance:
+        high_h, _, high_probs = eval_state(high)
+    if high_h < target - tolerance:
         raise ValueError("could not bracket target_entropy")
-    for _ in range(256):
-        mid = 0.5 * (low + high)
-        current = h(mid)
-        if abs(current - target) <= tolerance:
-            return float(mid)
-        if current < target:
-            low = mid
+    if abs(high_h - target) <= solve_tol:
+        return float(high), high_probs
+
+    t = math.sqrt(low * high) if high > 10.0 * low else 0.5 * (low + high)
+    prev_width = high - low
+    stalled_newton = 0
+    for _ in range(128):
+        cur, dh, probs = eval_state(t)
+        err = cur - target
+        if abs(err) <= solve_tol:
+            return float(t), probs
+        if cur < target:
+            low = t
         else:
-            high = mid
-    return float(0.5 * (low + high))
+            high = t
+        width = high - low
+        if width <= 1e-15 * max(1.0, t):
+            return float(t), probs
+        if dh > 0.0 and math.isfinite(dh):
+            cand = t - err / dh
+            if low < cand < high:
+                if width > 0.5 * prev_width:
+                    stalled_newton += 1
+                else:
+                    stalled_newton = 0
+                if stalled_newton < 2:
+                    prev_width = width
+                    t = cand
+                    continue
+        stalled_newton = 0
+        prev_width = width
+        t = 0.5 * (low + high)
+
+    mid = 0.5 * (low + high)
+    return float(mid), eval_state(mid)[2]
+
+
+def temperature_for_entropy(radii: np.ndarray, volumes: np.ndarray, target_entropy: float) -> float:
+    return _solve_boltzmann_for_entropy(radii, volumes, target_entropy)[0]
+
+
+def _node_reward_sd_from_volumes(
+    radii: np.ndarray,
+    volumes: np.ndarray,
+    occupancy_fraction: float,
+    *,
+    reward_values: np.ndarray | None = None,
+) -> dict[str, float]:
+    rho = float(occupancy_fraction)
+    if not np.isfinite(rho) or not 0.0 < rho <= 1.0:
+        raise ValueError("occupancy_fraction must lie in (0,1]")
+    target = float(-math.log(rho))
+    temperature, probabilities = _solve_boltzmann_for_entropy(radii, volumes, target)
+
+    if reward_values is None:
+        stats = volume_reward_statistics(radii, volumes, probabilities)
+        reward_mean = float(stats["mean"])
+        reward_sd = float(stats["sd"])
+    else:
+        reward = _vec(reward_values, "reward_values")
+        if len(reward) != len(radii) or np.any(reward < 0.0):
+            raise ValueError("reward_values must be non-negative and align with radii")
+        reward_mean = float(np.dot(probabilities, reward))
+        diff = reward - reward_mean
+        reward_sd = math.sqrt(float(np.dot(probabilities, diff * diff)))
+
+    return {
+        "temperature": temperature,
+        "target_entropy": target,
+        "volume_reward_mean": reward_mean,
+        "volume_reward_sd": reward_sd,
+        "geometric_half_peak_sd": min(float(temperature * math.log(2.0)), float(np.max(radii))),
+    }
 
 
 def node_reward_sd_from_occupancy(
@@ -85,27 +175,9 @@ def node_reward_sd_from_occupancy(
     if not np.isfinite(rho) or not 0.0 < rho <= 1.0:
         raise ValueError("occupancy_fraction must lie in (0,1]")
     volumes = intrinsic_cell_volumes(reference_density)
-    target = float(-np.log(rho))
-    temperature = temperature_for_entropy(radii, volumes, target)
-    probabilities = boltzmann_distribution(radii, temperature, volumes)
-
-    if reward_values is None:
-        stats = volume_reward_statistics(radii, volumes, probabilities)
-        reward_mean = float(stats["mean"])
-        reward_sd = float(stats["sd"])
-    else:
-        reward = _vec(reward_values, "reward_values")
-        if len(reward) != len(radii) or np.any(reward < 0.0):
-            raise ValueError("reward_values must be non-negative and align with radii")
-        reward_mean = float(np.sum(probabilities * reward))
-        reward_sd = float(
-            np.sqrt(np.sum(probabilities * (reward - reward_mean) ** 2))
-        )
-
-    return {
-        "temperature": temperature,
-        "target_entropy": target,
-        "volume_reward_mean": reward_mean,
-        "volume_reward_sd": reward_sd,
-        "geometric_half_peak_sd": min(float(temperature * np.log(2.0)), float(np.max(radii))),
-    }
+    return _node_reward_sd_from_volumes(
+        radii,
+        volumes,
+        rho,
+        reward_values=reward_values,
+    )

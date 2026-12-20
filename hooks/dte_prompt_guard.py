@@ -45,14 +45,15 @@ def main() -> int:
     reminder = (
         "DTE hook reminder:\n"
         "1. 涉及 DTE 研究或 dte-codex-skill-backend 时，必须先使用已安装的 "
-        "`evolving-frontier-research` skill，并保持 SearchNode -> Judge -> "
+        "`evolving-frontier-research` skill，并保持 SearchNode -> "
         "EvolutionController -> Executor -> Relation -> terminal handoff -> "
         "main-agent report 的角色边界；不要制造 final Synthesis episode。\n"
         "2. 后端 run/spec 输入在消费前运行 "
         "`python hooks/dte_guard.py spec <run_spec.json>`。\n"
-        "3. Judge 输出在消费前运行 "
-        "`python hooks/dte_guard.py judge --nodes <frontier_nodes.json> "
-        "--output <judge_output.json>`。\n"
+        "3. 每个活跃节点必须包含完整的 completed transition "
+        "(`retrospective_method`, `epistemic_change_kind`, `epistemic_change`) "
+        "与充分的 `claim`、`rationale`、`assumptions`、`evidence`、`risks`；"
+        "不要用占位符、改写复读或把预期当证据。\n"
         "4. Relation 输出在消费前运行 "
         "`python hooks/dte_guard.py relation --nodes <frontier_nodes.json> "
         "--output <relation_output.json>`。\n"
@@ -63,7 +64,7 @@ def main() -> int:
         "`epistemic-summary --format json`，区分未搜索/未入选与受到挑战/反驳。\n"
         "7. DTE 只保存搜索过程的 provenance 与不确定性；不验证科学真理，"
         "artifact 与外部工具不是 correctness oracle。\n"
-        "8. 任何 guard 失败都必须停止消费该产物；不要让 Executor、Judge 或 "
+        "8. 任何 guard 失败都必须停止消费该产物；不要让 Executor 或 "
         "Relation oracle 直接生成最终用户报告。"
     )
 

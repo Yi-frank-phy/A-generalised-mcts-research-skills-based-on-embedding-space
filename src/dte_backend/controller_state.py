@@ -4,17 +4,20 @@ from __future__ import annotations
 from dataclasses import dataclass
 from collections.abc import Sequence
 import numpy as np
-from .controller_atlas import FrozenReferenceAtlas
+from .controller_atlas import FrozenReferenceAtlas, prepared_atlas_geometry
 from .controller_value import (
-    historical_parent_returns,
-    proper_volume_distance_matrix,
-    proper_volume_values_for_queries,
-    regress_values,
+    _collect_valid_history_edges,
+    _edge_proper_volume_returns,
+    _proper_volume_values_from_sparse,
 )
 from .models import SearchNode
-from .space_distribution import node_reward_sd_from_occupancy
-from .space_geometry import reference_radii_for_queries
-from .transition_state import embed_transition_nodes, require_completed_transition
+from .space_distribution import _node_reward_sd_from_volumes
+from .space_geometry import _linf_distance_matrix
+from .transition_state import (
+    canonical_transition_text,
+    embed_transition_nodes,
+    require_completed_transition,
+)
 
 
 @dataclass(frozen=True)
@@ -64,35 +67,75 @@ def score_frontier(
         raise ValueError("volume_bandwidth must be finite and positive")
     for node in live_nodes:
         require_completed_transition(node)
-    live_embeddings = embed_transition_nodes(live_nodes, provider)
-    history_embeddings, realized = historical_parent_returns(graph_nodes, atlas, provider)
-    values = regress_values(live_embeddings, history_embeddings, realized, atlas, scale)
-    live_distance = proper_volume_distance_matrix(live_embeddings, live_embeddings, atlas)
+
+    prepared = prepared_atlas_geometry(atlas)
+    edges = _collect_valid_history_edges(graph_nodes)
+
+    unique_nodes: list[SearchNode] = []
+    text_to_index: dict[str, int] = {}
+
+    def intern(node: SearchNode) -> int:
+        key = canonical_transition_text(node)
+        idx = text_to_index.get(key)
+        if idx is None:
+            idx = len(unique_nodes)
+            text_to_index[key] = idx
+            unique_nodes.append(node)
+        return idx
+
+    live_indices = [intern(node) for node in live_nodes]
+    edge_pairs = [(intern(parent), intern(child)) for parent, child in edges]
+
+    unique_embeddings = embed_transition_nodes(unique_nodes, provider)
+    unique_sparse, unique_profiles = prepared.project_queries(unique_embeddings)
+
+    live_embeddings = unique_embeddings[live_indices]
+    live_sparse = [unique_sparse[i] for i in live_indices]
+    live_profiles = unique_profiles[live_indices]
+
+    if not edge_pairs:
+        realized = np.asarray([], dtype=float)
+        values = np.zeros(len(live_nodes), dtype=float)
+    else:
+        parent_col_by_idx: dict[int, int] = {}
+        unique_hist_parent_indices: list[int] = []
+        edge_to_unique_parent_col: list[int] = []
+        for p_idx, _c_idx in edge_pairs:
+            col = parent_col_by_idx.get(p_idx)
+            if col is None:
+                col = len(unique_hist_parent_indices)
+                parent_col_by_idx[p_idx] = col
+                unique_hist_parent_indices.append(p_idx)
+            edge_to_unique_parent_col.append(col)
+
+        realized = _edge_proper_volume_returns(unique_sparse, unique_profiles, edge_pairs, prepared)
+        unique_parent_profiles = unique_profiles[unique_hist_parent_indices]
+        unique_radii_lh = _linf_distance_matrix(live_profiles, unique_parent_profiles)
+        unique_dist_lh = _proper_volume_values_from_sparse(live_sparse, unique_radii_lh, prepared)
+        distance_lh = unique_dist_lh[:, edge_to_unique_parent_col]
+        reg_weights = np.exp(-distance_lh / scale)
+        mass = np.sum(reg_weights, axis=1)
+        values = np.divide(
+            reg_weights @ realized,
+            mass,
+            out=np.zeros(len(live_nodes), dtype=float),
+            where=mass > np.finfo(float).tiny,
+        )
+
+    live_move_radii = _linf_distance_matrix(live_profiles, live_profiles)
+    live_distance = _proper_volume_values_from_sparse(live_sparse, live_move_radii, prepared)
     np.fill_diagonal(live_distance, 0.0)
     occupancy = np.clip(
         np.mean(np.exp(-live_distance / scale), axis=1),
         np.finfo(float).tiny,
         1.0,
     )
-    interpolation_neighbors = min(
-        len(atlas.embeddings),
-        max(2, int(atlas.graph_k) + 1),
-    )
-    radii = reference_radii_for_queries(
-        live_embeddings,
-        atlas.embeddings,
-        atlas.geodesic_distances,
-        neighbor_count=interpolation_neighbors,
-    )
-    reward_values = proper_volume_values_for_queries(
-        live_embeddings,
-        radii,
-        atlas,
-    )
+    radii = live_profiles
+    reward_values = _proper_volume_values_from_sparse(live_sparse, radii, prepared)
     stats = [
-        node_reward_sd_from_occupancy(
+        _node_reward_sd_from_volumes(
             radii[i],
-            atlas.reference_density,
+            prepared.cell_volumes,
             float(occupancy[i]),
             reward_values=reward_values[i],
         )

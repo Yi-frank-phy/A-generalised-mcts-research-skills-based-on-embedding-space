@@ -6,7 +6,7 @@ import hashlib
 import json
 from typing import Any, Literal
 
-from pydantic import Field, PrivateAttr, model_validator
+from pydantic import Field, PrivateAttr, field_validator, model_validator
 
 from .epistemic_models import EpistemicContributionBundle
 from .models import DTEBaseModel
@@ -173,6 +173,13 @@ class ExecutorParentContext(DTEBaseModel):
     ]
     epistemic_change: str = Field(min_length=1)
 
+    @field_validator("node_id", "claim", "retrospective_method", "epistemic_change", mode="after")
+    @classmethod
+    def reject_blank_required_text(cls, value: str, info: Any) -> str:
+        if not value.strip():
+            raise ValueError(f"{info.field_name} must not be blank or whitespace-only")
+        return value
+
 
 class ExecutorEpisodePayload(DTEBaseModel):
     parent: ExecutorParentContext
@@ -201,6 +208,13 @@ class ExecutorNodeCandidate(DTEBaseModel):
     ]
     epistemic_change: str = Field(min_length=1)
     status: Literal["frontier"] = "frontier"
+
+    @field_validator("node_id", "claim", "retrospective_method", "epistemic_change", mode="after")
+    @classmethod
+    def reject_blank_required_text(cls, value: str, info: Any) -> str:
+        if not value.strip():
+            raise ValueError(f"{info.field_name} must not be blank or whitespace-only")
+        return value
 
 
 class ExecutorEpisodeOutput(DTEBaseModel):

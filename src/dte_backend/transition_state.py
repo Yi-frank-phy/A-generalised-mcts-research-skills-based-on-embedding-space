@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+import re
 
 import numpy as np
 
@@ -13,6 +14,22 @@ _ALLOWED_CHANGE_KINDS = {
     "sharper_unknown",
     "no_material_change",
 }
+
+_PLACEHOLDER_PATTERNS = (
+    re.compile(r"\bfixture method\b", re.IGNORECASE),
+    re.compile(r"\bfixture epistemic change\b", re.IGNORECASE),
+    re.compile(r"\bplaceholder\b", re.IGNORECASE),
+    re.compile(r"\btodo\b", re.IGNORECASE),
+    re.compile(r"\btbd\b", re.IGNORECASE),
+)
+
+EXECUTOR_NODE_GENERATION_REQUIREMENTS: tuple[str, ...] = (
+    "every returned node must include a completed research transition: non-empty retrospective_method, epistemic_change_kind in {new_understanding, sharper_unknown, no_material_change}, and non-empty epistemic_change describing the actual executed move and observed epistemic shift (not a future plan or placeholder)",
+    "claim must state a specific, falsifiable research claim, result, or counterexample rather than paraphrasing the parent",
+    "rationale must provide the concrete derivation, reasoning chain, or check connecting the parent state and executed method to claim",
+    "assumptions, evidence, and risks must explicitly carry critical dependencies, grounded observations (never silently upgrading expected or speculative claims to observed evidence without new support), and concrete failure modes",
+    "use no_material_change honestly when execution produced no real epistemic shift, and choose node_type (candidate, evidence, counterexample, merge) accurately",
+)
 
 
 def _clean(value: str | None) -> str:
@@ -28,6 +45,49 @@ def require_completed_transition(node: SearchNode) -> tuple[str, str, str]:
             f"active node {node.node_id!r} lacks a valid completed transition"
         )
     return method, kind, change
+
+
+def audit_node_content_sufficiency(node: SearchNode) -> list[str]:
+    """Return deterministic deficiency codes/messages for shallow or hollow nodes."""
+
+    issues: list[str] = []
+    try:
+        method, kind, change = require_completed_transition(node)
+    except ValueError as exc:
+        issues.append(f"invalid_completed_transition: {exc}")
+        method = _clean(getattr(node, "retrospective_method", None))
+        kind = _clean(getattr(node, "epistemic_change_kind", None))
+        change = _clean(getattr(node, "epistemic_change", None))
+
+    rationale = _clean(getattr(node, "rationale", None))
+    if not rationale:
+        issues.append("missing_rationale: rationale must explain how the executed move leads to claim")
+
+    for field_name, value in (
+        ("retrospective_method", method),
+        ("epistemic_change", change),
+    ):
+        if value and any(pattern.search(value) for pattern in _PLACEHOLDER_PATTERNS):
+            issues.append(
+                f"placeholder_{field_name}: {field_name} contains placeholder or fixture boilerplate"
+            )
+
+    claim = _clean(getattr(node, "claim", None))
+    if claim and change and claim.casefold() == change.casefold():
+        issues.append(
+            "epistemic_change_copies_claim: epistemic_change must describe the epistemic shift, not copy claim verbatim"
+        )
+
+    if kind == "new_understanding":
+        assumptions = [_clean(item) for item in getattr(node, "assumptions", ()) if _clean(item)]
+        evidence = [_clean(item) for item in getattr(node, "evidence", ()) if _clean(item)]
+        risks = [_clean(item) for item in getattr(node, "risks", ()) if _clean(item)]
+        if not assumptions and not evidence and not risks:
+            issues.append(
+                "ungrounded_new_understanding: new_understanding requires at least one non-empty assumption, evidence item, or risk"
+            )
+
+    return issues
 
 
 def canonical_transition_text(node: SearchNode) -> str:

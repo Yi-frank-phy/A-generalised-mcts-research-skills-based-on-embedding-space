@@ -2,11 +2,14 @@
   "node_id": "seed-direct",
   "node_type": "candidate",
   "claim": "Direct route for the protocol symmetry question",
-  "rationale": "Start from the most direct constraint formulation.",
+  "rationale": "Start from the most direct constraint formulation so implicit regularity premises become visible immediately.",
   "assumptions": ["The symmetry constraints are stated consistently."],
   "evidence": [],
-  "risks": [],
+  "risks": ["The direct formulation may leave an auxiliary invariance requirement implicit."],
   "parent_ids": [],
   "confidence": 0.55,
-  "status": "frontier"
+  "status": "frontier",
+  "retrospective_method": "direct constraint-first formulation of the protocol symmetry problem",
+  "epistemic_change_kind": "sharper_unknown",
+  "epistemic_change": "Localized consistency of the stated symmetry constraints as the prerequisite before constructing a concrete representation."
 }

@@ -81,7 +81,7 @@ nonessential contribution. Identity, revision, authority, forged backend fields,
 and stale/late submissions remain hard failures.
 
 Every request carries a versioned role execution contract. Payload filtering is
-not context isolation. In `strict_fresh_context`, execute Judge, Executor,
+not context isolation. In `strict_fresh_context`, execute Executor,
 Relation, and any natural-language Synthesis in a genuinely fresh role session
 and return the runtime-reported session ID plus the exact request manifest hash.
 The request states a requirement and never pre-claims verification.
@@ -98,19 +98,30 @@ The main agent may reason, use tools, and delegate native subagents inside the r
 
 Keep episode purposes isolated:
 
-- Judge evaluates only its blinded granted material, risks, and uncertainty and does not expand new research nodes. The word “independent” is reserved for an attested fresh context.
-- Executor develops the backend-granted branch and may explore independent routes internally, but does not score or allocate.
+- Executor develops the backend-granted branch and may explore independent routes internally, returning structured child nodes with completed transitions, without scoring or allocating.
 - Relation compares only granted pairs, does not verify correctness, and does not select a scientific winner.
 
-Judge aliases must be echoed exactly. Relation v2 receives only blinded node
-material and direct evidence; never reconstruct or request backend selection,
-materiality, priority, candidate-reason, or Judge fields. The backend reattaches
-those scheduling facts after classification.
+## Node generation & completed-transition contract
+
+Every active node supplied to `hook-driver init` or returned by an Executor must carry:
+
+- a valid, non-blank completed research transition: `retrospective_method`, `epistemic_change_kind` (`new_understanding | sharper_unknown | no_material_change`), and `epistemic_change` describing the **actual executed move** and observed epistemic shift (never a future plan, placeholder, or fixture boilerplate);
+- a specific, falsifiable `claim` stating a result, hypothesis, or counterexample rather than paraphrasing the parent;
+- a concrete, non-empty `rationale` tracing the derivation, check, or reasoning chain from the parent state and executed method to `claim`;
+- explicit `assumptions`, `evidence`, and `risks` — a `new_understanding` node must be grounded by at least one non-empty assumption, evidence item, or risk, and expected/speculative claims must never be upgraded to observed evidence without new support (no evidence ratcheting);
+- accurate `node_type` (`candidate`, `evidence`, `counterexample`, `merge`) and honest `no_material_change` when execution produced no genuine epistemic shift.
+
+On the `new` release line, the controller embeds **only** `(retrospective_method, epistemic_change_kind, epistemic_change)` against the frozen reference atlas. Keep those fields crisp and distinct from `claim` (do not copy `claim` verbatim into `epistemic_change`). Active producer boundaries (`hook-driver init` / `create_app_run`, `validate_adapter_output`, and `commit_episode_result`) fail closed on missing or blank completed transitions.
+
+Relation v2 receives only blinded node material and direct evidence; never
+reconstruct or request backend selection, materiality, priority, or
+candidate-reason fields. The backend reattaches those scheduling facts after
+classification.
 
 Material Synthesis scope is not the same as the maximum-eight presentation
 headline scope. Omitted-node dispositions use marginal coverage, assumptions,
 evidence, limitations, counterexamples, dependencies, conflicts, and distinct
-claims rather than Judge score alone. Empty `epistemic_contributions` may be
+claims. Empty `epistemic_contributions` may be
 valid: default policy discloses missing material provenance at degraded
 terminal; strict policy grants one provenance-only repair and then discloses
 exhaustion. Natural synthesis remains coverage-blocked, while an authorized
@@ -122,7 +133,7 @@ forced synthesis at a safe boundary records unresolved coverage and stops.
 distinct invocation. A replay must retain its source lineage and is not a new
 independent verification.
 
-Judge and Executor may return optional `epistemic_contributions` only when they
+Executor episodes may return optional `epistemic_contributions` only when they
 carry high-signal information. Do not fill the schema with generic assumptions.
 Prefer critical prerequisites, substantive support/challenge evidence, explicit
 counterexamples, important unresolved dependencies, transferable failure modes,
@@ -137,9 +148,9 @@ applicability, or scientific claim. Existing free-text
 `assumptions` and `evidence` remain readable context but are not formal dependency
 edges.
 
-`next-episode` may return a strict `role=judge` request for ordinary unscored frontier nodes. After each valid episode submit, call `next-episode` again: the backend, not the main agent, computes embedding/KDE density, entropy, uncertainty, UCB, and allocation before returning an Executor grant or a terminal controller action. Normal App operation must not require the main agent to interpret `continue_controller`.
+After each valid episode submit, call `hook-driver step` again: the backend, not the main agent, embeds completed transitions against the frozen reference atlas, computes continuous proper-volume displacement, local value `V`, occupancy-derived entropy, Boltzmann reward `SD`, `U = V + SD`, and expansion allocation before returning an Executor grant or a terminal controller action. Normal App operation must not require the main agent to interpret `continue_controller`.
 
-Before a new Synthesis terminal action, `next-episode` may return `role=relation`. Inspect only the granted bounded `relation_payload.candidate_pairs`; one Relation episode contains only node-disjoint pairs, so each node ID appears at most once. Classify each pair exactly once as `equivalent`, `complementary`, `conflict`, or `independent`; return one strict Relation result; submit it; and inspect the backend outcome. The payload marks each pair as blocking or enrichment, but both use the same four semantic outputs. Do not add ungranted pairs, scan the full graph, apply a merge, choose a canonical node, edit Relation artifacts, set readiness, return a correctness/pass/fail verdict, or claim final synthesis. Node-disjointness is a transactional merge-safety invariant, not a verification rule. The backend completely inventories selected-set blockers before readiness and may then schedule only a run-budgeted set of high-value enrichment pairs. `DiscriminatorTaskProposal` is metadata only and is not executed by this workflow.
+Before a new Synthesis terminal action, `hook-driver step` may return `role=relation`. Inspect only the granted bounded `relation_payload.candidate_pairs`; one Relation episode contains only node-disjoint pairs, so each node ID appears at most once. Classify each pair exactly once as `equivalent`, `complementary`, `conflict`, or `independent`; return one strict Relation result; submit it; and inspect the backend outcome. The payload marks each pair as blocking or enrichment, but both use the same four semantic outputs. Do not add ungranted pairs, scan the full graph, apply a merge, choose a canonical node, edit Relation artifacts, set readiness, return a correctness/pass/fail verdict, or claim final synthesis. Node-disjointness is a transactional merge-safety invariant, not a verification rule. The backend completely inventories selected-set blockers before readiness and may then schedule only a run-budgeted set of high-value enrichment pairs. `DiscriminatorTaskProposal` is metadata only and is not executed by this workflow.
 
 ## Terminal observability, epistemic handoff, and explicit feedback
 
@@ -173,7 +184,7 @@ epistemic section in this order:
 
 Also give a compact DTE execution summary containing:
 
-- Judge, Executor, and Relation episode/attempt counts;
+- Executor and Relation episode/attempt counts;
 - initial → committed → provisional-selected node counts;
 - major parent allocations and committed-child outcomes;
 - merges, material conflicts, and disclosure obligations;
@@ -201,7 +212,7 @@ python -m dte_backend record-feedback \
 
 Never label a main-agent inference as `source=user`, and never generate positive
 feedback from user silence or simple acceptance. The feedback ledger is
-append-only evaluation metadata; it does not modify Judge scores, graph state,
+append-only evaluation metadata; it does not modify graph state,
 allocation, stopping, or telemetry history.
 
 DTE preserves provenance and uncertainty; it does not verify scientific truth.
@@ -214,16 +225,15 @@ verifier or controller input.
 
 ## Critical real-run rule
 
-Mock adapters are smoke-test tools only. They are not research Judges, not research Relation Oracles, and not acceptable for real slash-command runs.
+Mock adapters are smoke-test tools only. They are not research Relation Oracles or Executors, and are not acceptable for real slash-command runs.
 
 Forbidden in real research runs:
 
 ```bash
---judge-command "python examples/mock_judge_adapter.py"
 --relation-command "python examples/mock_relation_adapter.py"
 ```
 
-The mock adapters are blocked by default and only run when `DTE_ALLOW_MOCK_ADAPTER=1` is set by smoke tests. If a real Codex Judge/Relation/Executor subagent is unavailable, Codex must either:
+The mock adapters are blocked by default and only run when `DTE_ALLOW_MOCK_ADAPTER=1` is set by smoke tests. If a real Codex Relation/Executor subagent is unavailable, Codex must either:
 
 1. run only a clearly labelled `--mode smoke` or `--mode dry-run`; or
 2. stop and tell the user that the real oracle layer is not available.
@@ -238,7 +248,7 @@ It must not present mock-oracle output as research judgment.
 4. Convert the user task into a run specification.
 5. Use `embedding_provider=gemini-embedding-2` and `embedding_dimension=3072` for real mode. Hash embedding is allowed only in `--mode smoke` or `--mode dry-run`.
 6. Always provide `--cache-path .dte_cache/cache.json` outside smoke mode.
-7. For a headless real research run, call `python -m dte_backend strict-run --mode real` with `--judge-command "python scripts/codex_judge_adapter.py"`. Do not use the mock Judge. This legacy subprocess route is not the Codex App native path.
+7. For a headless real research run, call `python -m dte_backend strict-run --mode real` with real geometry and cache. This legacy subprocess route is not the Codex App native path.
 8. Summarize these artifacts after each run:
    - `main_agent_status.md`
    - `frontier.md`
@@ -260,15 +270,14 @@ Use only to verify machinery:
 python -m dte_backend strict-run \
   --mode smoke \
   --spec examples/run_spec.json \
-  --out-dir artifacts/smoke-strict \
-  --judge-command "python examples/mock_judge_adapter.py"
+  --out-dir artifacts/smoke-strict
 ```
 
 Smoke results are not research judgments.
 
 ### Dry-run mode
 
-Use when the real oracle or Gemini geometry is unavailable. Dry-run output must be labelled as degraded:
+Use when real Gemini geometry is unavailable. Dry-run output must be labelled as degraded:
 
 ```bash
 python -m dte_backend strict-run \
@@ -280,20 +289,17 @@ python -m dte_backend strict-run \
 
 ### Real mode
 
-Use for actual slash-command research:
+Use for actual headless research runs:
 
 ```bash
 python -m dte_backend strict-run \
   --mode real \
   --spec <run_spec.json> \
   --out-dir artifacts/session \
-  --cache-path .dte_cache/cache.json \
-  --judge-command "python scripts/codex_judge_adapter.py"
+  --cache-path .dte_cache/cache.json
 ```
 
-Real mode refuses mock adapters, missing Judge oracle, hash geometry, missing cache path, or missing Gemini key when Gemini geometry is selected.
-
-The adapter calls `codex exec` by default and asks the model to return Judge JSON only. Set `DTE_CODEX_JUDGE_COMMAND` only to override the Codex command; the override must read the prompt from stdin and print JSON that passes the Judge output validator.
+Real mode refuses mock adapters, hash geometry, missing cache path, or missing Gemini key when Gemini geometry is selected.
 
 ### Strict-run visibility and operator commands
 
@@ -304,7 +310,7 @@ observation != authority
 delegation + policy + validated command = authority
 ```
 
-Base any recommendation on DTE-generated task state, not on a free-form hunch. Use the latest available `checkpoint_summary.md` / task summary, including the run objective, iteration, entropy state, frontier claims, Judge scores, uncertainty, UCB/allocation, risks, relation candidates, and unresolved human questions.
+Base any recommendation on DTE-generated task state, not on a free-form hunch. Use the latest available `checkpoint_summary.md` / task summary, including the run objective, iteration, entropy state, frontier claims, uncertainty, UCB/allocation, risks, relation candidates, and unresolved human questions.
 
 `strict-run` polls `<out-dir>/strict_run_control.json` by default; an external caller/operator may select another location with `--control-path <path>`. A request by the main-agent operator proxy is:
 
@@ -317,7 +323,7 @@ Base any recommendation on DTE-generated task state, not on a free-form hunch. U
 }
 ```
 
-For targeted synthesis, use `"scope": "node_ids"` with a non-empty `"node_ids"` list. The backend reads this file only after the complete current Judge/controller checkpoint or after an already-started node expansion has returned complete output and passed Executor validation. It does not kill an in-flight oracle subprocess or consume partial output.
+For targeted synthesis, use `"scope": "node_ids"` with a non-empty `"node_ids"` list. The backend reads this file only after the complete current controller checkpoint or after an already-started node expansion has returned complete output and passed Executor validation. It does not kill an in-flight oracle subprocess or consume partial output.
 
 `requested_by` identifies the actor for audit; `operator_policy` determines whether that actor is authorized. The field does not authenticate the writer or create permission by itself. The current protocol trusts the root/operator execution context invoking the backend; stronger actor/capability isolation is deferred to a future external DTE Driver.
 
@@ -405,7 +411,7 @@ explicitly reviewed protocol change grants it controller authority.
 
 LLM backend prefix caches require stable prompt prefixes. Do not optimize by making every subagent prompt a different shortest summary.
 
-For every Judge, Executor, Relation, or future Synthesis subagent call, build the prompt in this exact order:
+For every Executor, Relation, or future Synthesis subagent call, build the prompt in this exact order:
 
 ```text
 prompts/DTE_STATIC_PREFIX.md
@@ -418,7 +424,6 @@ dynamic JSON input
 Role-specific prompts:
 
 ```text
-prompts/judge_oracle.md
 prompts/executor_subagent.md
 prompts/relation_oracle.md
 ```
@@ -433,16 +438,18 @@ from dte_backend.prompt_builder import build_cached_subagent_prompt
 
 ## Backend semantic cache rule
 
-This is separate from LLM prefix cache. The backend caches embeddings and Judge scores using canonical context envelopes.
+This is separate from LLM prefix cache. The backend caches canonical transition embeddings using the completed-transition triple (`retrospective_method`, `epistemic_change_kind`, `epistemic_change`).
 
 Preserve in SearchNodes:
 
 - claim;
+- rationale;
 - explicit assumptions;
 - evidence;
 - counterexamples;
 - risks;
-- discriminator questions.
+- discriminator questions;
+- completed transition (`retrospective_method`, `epistemic_change_kind`, `epistemic_change`).
 
 Do not include volatile material in semantic identity:
 
@@ -461,24 +468,22 @@ Do not include volatile material in semantic identity:
 
 For Codex App production this flow is owned by `hook-driver`; `strict-run --mode real` owns only the explicitly headless legacy path.
 
-1. Generate or ingest initial SearchNodes.
-2. Validate all SearchNodes against schema.
-3. Score frontier nodes through a real Judge Oracle, or explicitly declare dry-run mode.
-4. The controller computes embedding/KDE density, entropy, uncertainty, UCB, temperature, and expansion budgets.
-5. Executor expands selected frontier nodes into structured child SearchNodes.
-6. Validate executor output before adding it to the graph.
-7. Render `relation_candidates.md`.
-8. Relation Oracle classifies only selected candidate pairs, not every pair.
-9. Convert validated relation output into `MergeProposal` or discriminator task through backend helpers.
-10. Produce final synthesis through validated synthesis.
+1. Generate or ingest initial SearchNodes with valid completed transitions.
+2. Validate all SearchNodes against schema and completed-transition requirements.
+3. The controller embeds completed transitions against the frozen reference atlas and computes proper-volume displacement, local value `V`, occupancy-derived entropy, Boltzmann reward `SD`, `U = V + SD`, temperature, and expansion budgets.
+4. Executor expands selected frontier nodes into structured child SearchNodes carrying substantive content and completed transitions.
+5. Validate executor output before adding it to the graph.
+6. Render `relation_candidates.md`.
+7. Relation Oracle classifies only selected candidate pairs, not every pair.
+8. Convert validated relation output into `MergeProposal` or discriminator task through backend helpers.
+9. Produce final synthesis/report from the terminal handoff.
 
 ## Oracle definitions
 
 Oracle means a bounded external/subagent judgment function. It is not the controller.
 
-- Judge Oracle: `SearchNodes -> score/reasoning/risks`.
 - Relation Oracle: `SearchNodes -> equivalent|complementary|conflict|independent`.
-- Executor: `ExpansionRequest -> child SearchNodes`.
+- Executor: `ExpansionRequest / EpisodeRequest -> child SearchNodes with completed transitions`.
 
 Oracles must return machine-readable JSON and must pass validators.
 
@@ -510,7 +515,6 @@ The repository includes guard commands for machine-facing outputs:
 
 ```bash
 python hooks/dte_guard.py spec examples/run_spec.json
-python hooks/dte_guard.py judge --nodes examples/frontier_nodes.json --output <judge_output.json>
 python hooks/dte_guard.py relation --nodes examples/frontier_nodes.json --output <relation_output.json>
 python hooks/dte_guard.py executor --parent <parent.json> --output <executor_output.json> --child-count <n>
 ```
@@ -533,7 +537,7 @@ The final answer/report must include:
 - assumptions;
 - confidence levels;
 - unresolved risks;
-- reproducibility metadata: run spec, budget, strict mode (`real`, `smoke`, or `dry-run`), embedding provider, Judge/Executor/Relation backends, cache path, and whether any dry-run fallback was used.
+- reproducibility metadata: run spec, budget, strict mode (`real`, `smoke`, or `dry-run`), embedding provider, Executor/Relation backends, cache path, and whether any dry-run fallback was used.
 - if an operator requested synthesis before natural convergence: the actor-specific stop reason, the checkpoint/task summary used, and the frontier branches left unexplored.
 
 ## Prohibited behavior
@@ -541,7 +545,7 @@ The final answer/report must include:
 - Do not use the flexible `run` helper or a model-orchestrated manual harness as the App slash-command entrypoint; use `hook-driver`. Use `strict-run` only for explicitly headless compatibility runs.
 - Do not use mock adapters for real research judgment.
 - Do not return a final answer directly from an executor episode.
-- Do not silently skip Judge or controller stages.
+- Do not silently skip controller or Relation stages.
 - Do not let a subagent decide entropy convergence, UCB, allocation, or the stop condition.
 - Do not call user- or main-agent-requested synthesis `entropy_plateau`.
 - Do not let the main agent infer authority from checkpoint access or directly mutate controller-owned state; require `OperatorPolicy` and a validated controller command.
@@ -549,8 +553,7 @@ The final answer/report must include:
 - Do not replace role isolation with a single all-in-one agent.
 - Do not modify UCB to be cost-aware by default.
 - Do not rely on free-form Markdown as machine truth.
-- Do not let executor adapters return synthesis nodes or pre-filled Judge/Evolution metrics.
-- Do not treat Judge as an embedding model; Judge is a closed oracle that returns observable judgments only.
+- Do not let executor adapters return synthesis nodes, missing/blank completed transitions, or pre-filled controller metrics.
 - Do not let relation-oracle output directly rewrite graph state before validation.
 - Do not place dynamic content before `prompts/DTE_STATIC_PREFIX.md` in subagent prompts.
 - In Codex App / Work, do not launch `codex exec`, SDK/App Server, or another Codex process as the normal native episode path; the current App main agent performs the episode.

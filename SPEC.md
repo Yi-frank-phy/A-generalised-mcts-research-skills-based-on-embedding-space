@@ -38,7 +38,7 @@ UCB/allocation telemetry
 runtime/session metadata
 ```
 
-Seed producers and Executor outputs must provide completed-transition fields directly. The `new` controller fails closed when an active node lacks them; it must not reconstruct them from claim text as a compatibility fallback.
+Seed producers and Executor outputs must provide completed-transition data directly. Active producer boundaries (`create_app_run` / `hook-driver init`, `validate_adapter_output`, and `commit_episode_result`) fail closed when an active node lacks a valid, non-blank completed transition; they must not reconstruct it from claim text as a compatibility fallback.
 
 ## 3. Frontier lifecycle
 
@@ -69,9 +69,7 @@ The backend alone may:
 - commit graph-state transitions;
 - decide whether another iteration, relation work, or synthesis is permitted.
 
-External model runtimes may perform bounded Seed, Judge, Executor, Relation, or Synthesis episodes, but they cannot directly mutate controller state or allocate search budget.
-
-Judge output remains an observable assessment for provenance, risk, and synthesis support. Judge score is not controller value `V` on `new`.
+External model runtimes may perform bounded Seed, Executor, Relation, or Synthesis episodes, but they cannot directly mutate controller state or allocate search budget.
 
 No production runtime on `new` may depend on `src/dte_nextgen/**`.
 
@@ -101,7 +99,7 @@ EpisodeRequest -> EpisodeResult
 
 The backend owns request grants, revisions, role, parent selection, maximum returned children, allowed output schema, deadlines, and commit validation.
 
-Executor results on `new` must return completed-transition data for every proposed child. Model-authored results cannot pre-authorize controller metrics or graph revisions.
+Executor grants explicitly require completed-transition data plus substantive `claim`, `rationale`, `assumptions`, `evidence`, `risks`, and anti-ratchet discipline for every proposed child. Active producer boundaries reject missing or blank required fields, and model-authored results cannot pre-authorize controller metrics or graph revisions.
 
 Runtime thread IDs, response IDs, subagent traces, and compaction summaries are observability metadata rather than graph facts.
 

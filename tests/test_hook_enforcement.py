@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.helpers import completed_node
 import dte_backend.hook_driver as hook_driver
 from dte_backend.app_driver import (
     create_app_run,
@@ -863,7 +864,7 @@ def test_precontract_persisted_run_loads_as_direct_legacy_without_rewrite(tmp_pa
     create_app_run(
         run_dir,
         DTERunSpec(problem="p", goal="g"),
-        [SearchNode(node_id="seed", claim="candidate")],
+        [completed_node(node_id="seed", claim="candidate")],
         run_id="legacy",
     )
     state_path = run_dir / "app_run_state.json"

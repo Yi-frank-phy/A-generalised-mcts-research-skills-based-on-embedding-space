@@ -472,25 +472,55 @@ def test_transition_embedding_cache_namespace_and_rollback(tmp_path: Path) -> No
     cache2.set_embedding(n_a, [2.0] * 8, namespace=sem_ns)
     assert cache2.get_transition_embedding(canonical_transition_text(n_a), namespace=trans_ns) != [2.0] * 8
 
-    # Rollback on SQLite write failure leaves both JSON and SQLite files untouched.
+    # Rollback inside a real SQLite transaction leaves prior committed rows and JSON untouched.
+    import sqlite3
+
     _ATLAS_CACHE.clear()
     before_json = cache_path.read_bytes()
-    before_db = cache.transition_db_path.read_bytes()
     failing_cache = FileDTECache(cache_path)
+    n_row1 = _make_node("row1", "first transactional method", claim="row1")
+    n_row1.local_embedding = [1.0] + [0.0] * 7
+    n_row2 = _make_node("row2", "second transactional method", claim="row2")
+    n_row2.local_embedding = [0.0, 1.0] + [0.0] * 6
+    row1_key = transition_embedding_cache_key(canonical_transition_text(n_row1), namespace=trans_ns)
+    row2_key = transition_embedding_cache_key(canonical_transition_text(n_row2), namespace=trans_ns)
 
-    def boom(_entries, namespace=None) -> None:
-        failing_cache.transition_db_path.write_bytes(b"corrupted-partial-write")
-        raise OSError("disk full")
-
-    failing_cache.set_transition_embeddings = boom  # type: ignore[method-assign]
-    n_new = _make_node("new", "brand new uncached method", claim="new")
-    n_new.local_embedding = [1.0] + [0.0] * 7
-    with pytest.raises(OSError, match="disk full"):
-        estimate_frontier_kde_state(
-            [n_new], cache=failing_cache, provider=_CountingHash(), expected_dimension=8, graph_k=2
+    trigger_conn = sqlite3.connect(str(cache.transition_db_path))
+    try:
+        before_count = trigger_conn.execute("SELECT COUNT(*) FROM transition_vectors").fetchone()[0]
+        trigger_conn.execute(
+            f"CREATE TRIGGER fail_on_row2 BEFORE INSERT ON transition_vectors "
+            f"WHEN NEW.cache_key = '{row2_key}' "
+            "BEGIN SELECT RAISE(ABORT, 'simulated second-row failure'); END"
         )
+        trigger_conn.commit()
+    finally:
+        trigger_conn.close()
+
+    with pytest.raises(sqlite3.IntegrityError, match="simulated second-row failure"):
+        failing_cache.set_transition_embeddings(
+            {
+                canonical_transition_text(n_row1): [0.1] * 8,
+                canonical_transition_text(n_row2): [0.2] * 8,
+            },
+            namespace=trans_ns,
+        )
+
     assert cache_path.read_bytes() == before_json
-    assert cache.transition_db_path.read_bytes() == before_db
+    verify_conn = sqlite3.connect(str(cache.transition_db_path))
+    try:
+        after_count = verify_conn.execute("SELECT COUNT(*) FROM transition_vectors").fetchone()[0]
+        verify_conn.execute("DROP TRIGGER fail_on_row2")
+        verify_conn.commit()
+    finally:
+        verify_conn.close()
+    assert after_count == before_count
+    assert FileDTECache(cache_path).get_transition_embedding(
+        canonical_transition_text(n_row1), namespace=trans_ns
+    ) is None
+    assert FileDTECache(cache_path).get_transition_embedding(
+        canonical_transition_text(n_a), namespace=trans_ns
+    ) is not None
 
 
 def test_score_frontier_single_embed_and_single_weight_call(monkeypatch: pytest.MonkeyPatch) -> None:

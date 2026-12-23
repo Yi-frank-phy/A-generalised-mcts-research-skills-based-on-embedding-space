@@ -59,6 +59,7 @@ def test_run_spec_serializes_only_canonical_budget_fields():
     assert serialized["max_iterations"] == 10
     assert serialized["entropy_plateau_confirmations"] == 2
     assert serialized["continuation_policy"] == "bounded_node_yield_v1"
+    assert serialized["allocation_policy"] == "one_action_boltzmann_v1"
     assert "total_child_budget" not in serialized
 
 
@@ -73,6 +74,11 @@ def test_generated_budget_schema_uses_canonical_fields():
     assert schema["max_committed_search_nodes"]["maximum"] == 100
     assert schema["max_iterations"]["default"] == 10
     assert schema["entropy_plateau_confirmations"]["default"] == 2
+    assert schema["allocation_policy"]["default"] == "one_action_boltzmann_v1"
+    assert set(schema["allocation_policy"]["enum"]) == {
+        "one_action_boltzmann_v1",
+        "batch_quota_compat_v1",
+    }
     assert "total_child_budget" not in schema
 
 
@@ -90,6 +96,12 @@ def test_checked_in_run_schema_and_example_use_canonical_budget_fields():
     assert "max_committed_search_nodes" in schema_budget["properties"]
     assert "entropy_plateau_confirmations" in schema_budget["properties"]
     assert "continuation_policy" in schema_budget["properties"]
+    assert "allocation_policy" in schema_budget["properties"]
+    assert schema_budget["properties"]["allocation_policy"]["default"] == "one_action_boltzmann_v1"
+    assert set(schema_budget["properties"]["allocation_policy"]["enum"]) == {
+        "one_action_boltzmann_v1",
+        "batch_quota_compat_v1",
+    }
     assert "total_child_budget" not in schema_budget["properties"]
     assert example_budget["allocation_mass_per_iteration"] == 3
     assert example_budget["max_children_per_iteration"] == 5
@@ -98,6 +110,7 @@ def test_checked_in_run_schema_and_example_use_canonical_budget_fields():
     assert example_budget["max_committed_search_nodes"] == 20
     assert example_budget["entropy_plateau_confirmations"] == 2
     assert example_budget["continuation_policy"] == "bounded_node_yield_v1"
+    assert example_budget["allocation_policy"] == "one_action_boltzmann_v1"
     assert "total_child_budget" not in example_budget
     assert schema["$defs"]["OperatorPolicy"]["properties"]["main_agent_may_request_synthesis"]["default"] is True
     assert example["operator_policy"]["main_agent_may_request_synthesis"] is True

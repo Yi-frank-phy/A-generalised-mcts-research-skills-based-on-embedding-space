@@ -6,7 +6,7 @@ For the geometry lineage, implementation/continuum distinction, and historical t
 
 ## Search state
 
-A completed research transition is \(x_i=(m_i,\Delta\mathcal U_i)\): the retrospectively executed method plus the resulting epistemic change (`new_understanding`, `sharper_unknown`, or `no_material_change`). Current question/context `Q` is excluded from the canonical scoring embedding. Continuing a live parent retires that active transition and the completed child replaces its slot; the parent remains in history/provenance.
+A completed research transition is \(x_i=(m_i,\Delta\mathcal U_i)\): the retrospectively executed method plus the resulting epistemic change text. The categorical label `epistemic_change_kind` (`new_understanding`, `sharper_unknown`, or `no_material_change`) remains required structured metadata on every active node, but is **excluded** from the canonical scoring embedding (`METHOD_EPISTEMIC_TRANSITION_V2` embeds only `(retrospective_method, epistemic_change)`). Evidence: the 2026-12-20 field ablation showed that embedding the coarse category label injects a systematic directional shift and perturbs frontier selection without improving lineage retrieval. Current question/context `Q` is also excluded from the canonical scoring embedding. Continuing a live parent retires that active transition and the completed child replaces its slot; the parent remains in history/provenance.
 
 ## Metric-measure geometry
 
@@ -158,6 +158,14 @@ SD_i=\sqrt{\sum_a p_{ia}(T_i)(A_{ia}-\langle A_i\rangle)^2}.
 
 `T_i log 2` is diagnostic only.
 
+### Distribution–return unity and strict geometric SD
+
+Predicting **where the next transition vector lands** and computing **expected return** are one unified mathematical relation, not two competing objectives:
+
+- A next-step geometric distribution \(q(c\mid x_i)\) over landing locations in research/atlas space determines both the expected proper-volume return \(V_i = \mathbb E_{c\sim q}[A_{ic}]\) and the geometric reward dispersion \(\mathrm{SD}_i = \mathrm{Std}_{c\sim q}[A_{ic}]\) on the same observable \(A_{ic}=\widehat D_i(\widehat d(x_i,c))\).
+- Never describe "predicting the next-step geometric distribution" and "estimating expected return" as contradictory paradigms. Directly regressing a scalar return without modeling landing geometry is merely a lossy approximation that discards direction information.
+- Controller uncertainty `SD_i` **must always be computed deterministically from proper-volume geometry** (via the entropy-matched Boltzmann distribution pushed through `A_ia`). **Neural-network-predicted SD** (for example, a learned Gaussian `(mean, sd)` NLL critic head or learned uncertainty output) is explicitly prohibited from production controller authority.
+
 ## UCB and allocation
 
 \[
@@ -185,4 +193,4 @@ Neither question reopens the definition of proper volume or authorizes automatic
 
 ## Superseded on `new`
 
-The live `new` controller does not use direct claim embedding, ordinary RBF-KDE `1/sqrt(N rho)`, Judge score as `V`, MMD return as `V`, `V+T log 2`, node-local `[0,1]` volume normalization, a required `Omega_0`, automatic q-density correction, cold-entropy subtraction, free-volume replacement, canonical W1 value, inverse-metric/tangent machinery, or hard nearest-reference anchoring as authoritative live/query geometry. Those belong to repository history, diagnostics, or the parallel old release line.
+The live `new` controller does not use direct claim embedding, embedding `epistemic_change_kind` inside the canonical scoring vector (`METHOD_EPISTEMIC_TRANSITION_V1`), neural-network-predicted SD / learned Gaussian-SD critic heads, ordinary RBF-KDE `1/sqrt(N rho)`, Judge score as `V`, MMD return as `V`, `V+T log 2`, node-local `[0,1]` volume normalization, a required `Omega_0`, automatic q-density correction, cold-entropy subtraction, free-volume replacement, canonical W1 value, inverse-metric/tangent machinery, or hard nearest-reference anchoring as authoritative live/query geometry. Those belong to repository history, diagnostics, or the parallel old release line.

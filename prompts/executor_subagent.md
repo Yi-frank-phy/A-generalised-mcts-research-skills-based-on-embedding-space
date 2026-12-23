@@ -48,7 +48,7 @@ Return JSON only:
 ## Node content sufficiency & anti-drift rules
 
 - Every returned node must carry a valid completed research transition (`retrospective_method`, `epistemic_change_kind`, `epistemic_change`) describing the move **actually executed** and the resulting epistemic shift — never a future plan, TODO, TBD, or fixture boilerplate.
-- The backend embeds only `(retrospective_method, epistemic_change_kind, epistemic_change)` for controller geometry; keep them crisp, truthful, and distinct from `claim` (do not copy `claim` verbatim into `epistemic_change`).
+- The backend embeds only `(retrospective_method, epistemic_change)` for controller geometry (`epistemic_change_kind` stays required structured metadata excluded from the scoring vector); keep them crisp, truthful, and distinct from `claim` (do not copy `claim` verbatim into `epistemic_change`).
 - `claim` must state a specific, falsifiable claim, result, or counterexample rather than paraphrasing the parent.
 - `rationale` must be non-empty and trace the actual derivation, calculation, test, or reasoning chain from parent state to `claim`.
 - `assumptions`, `evidence`, and `risks` must explicitly capture critical premises, grounded observations, and concrete failure modes. A `new_understanding` node must be grounded by at least one non-empty assumption, evidence item, or risk.

@@ -192,6 +192,7 @@ class EpisodeEventLog:
             "duplicate_within_result_count": 0,
             "later_judge_survival_count": None,
             "later_relation_outcome": None,
+            "advisory_warnings": None,
         }
         unknown = set(fields).difference(record)
         if unknown:

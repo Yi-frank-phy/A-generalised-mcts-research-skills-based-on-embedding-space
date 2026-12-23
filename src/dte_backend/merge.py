@@ -265,6 +265,11 @@ def apply_relation_equivalent_merge(
         existing_merge_applications or [],
         committed_node_ids=set(by_id),
     )
+    for node in active:
+        if not node.execution_parent_recorded:
+            if node.executed_parent_id is None and len(node.parent_ids) == 1:
+                node.executed_parent_id = node.parent_ids[0]
+            node.execution_parent_recorded = True
     canonicalized_parents = {
         existing_aliases.get(item, item)
         for node in active

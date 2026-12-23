@@ -134,3 +134,76 @@ def test_frozen_atlas_identity_does_not_change_when_graph_grows() -> None:
 
     assert atlas.identity == identity
     assert atlas.node_ids == ("a", "b", "c", "d")
+
+
+def test_canonical_transition_text_excludes_epistemic_change_kind_and_preserves_128_unique_atlas_cells() -> None:
+    from dte_backend.reference_atlas import packaged_reference_nodes
+
+    n_new = SearchNode(
+        node_id="n1",
+        claim="claim-a",
+        retrospective_method="direct construction",
+        epistemic_change_kind="new_understanding",
+        epistemic_change="derived explicit bound",
+    )
+    n_unknown = SearchNode(
+        node_id="n2",
+        claim="claim-b",
+        retrospective_method="direct construction",
+        epistemic_change_kind="sharper_unknown",
+        epistemic_change="derived explicit bound",
+    )
+
+    text_new = canonical_transition_text(n_new)
+    text_unknown = canonical_transition_text(n_unknown)
+    assert text_new == text_unknown
+    assert text_new.startswith("METHOD_EPISTEMIC_TRANSITION_V2\n")
+    assert "EPISTEMIC_CHANGE_KIND" not in text_new
+    assert "new_understanding" not in text_new
+    assert "sharper_unknown" not in text_unknown
+
+    packaged = packaged_reference_nodes()
+    assert len(packaged) == 128
+    assert len({canonical_transition_text(cell) for cell in packaged}) == 128
+
+
+def test_controller_sd_is_strictly_geometric_never_neural() -> None:
+    from dte_backend.controller_atlas import prepared_atlas_geometry
+    from dte_backend.controller_value import _proper_volume_values_from_sparse
+    from dte_backend.space_distribution import _node_reward_sd_from_volumes
+
+    provider = StubEmbeddingProvider()
+    initial = [
+        node("a", "direct construction"),
+        node("b", "invariant rewrite"),
+        node("c", "duality change"),
+        node("d", "counterexample boundary"),
+    ]
+    atlas = freeze_reference_atlas(initial, provider=provider, graph_k=1)
+    scored = score_frontier(
+        graph_nodes=initial,
+        live_nodes=initial,
+        atlas=atlas,
+        provider=provider,
+        volume_bandwidth=1.0,
+    )
+
+    assert scored.sd_source == "proper_volume_boltzmann_reward"
+    prepared = prepared_atlas_geometry(atlas)
+    sparse, profiles = prepared.project_queries(scored.transition_embeddings)
+    rewards = _proper_volume_values_from_sparse(sparse, profiles, prepared)
+    expected_sd = np.asarray(
+        [
+            float(
+                _node_reward_sd_from_volumes(
+                    profiles[i],
+                    prepared.cell_volumes,
+                    float(scored.occupancy_fractions[i]),
+                    reward_values=rewards[i],
+                )["volume_reward_sd"]
+            )
+            for i in range(len(initial))
+        ]
+    )
+    assert np.allclose(scored.standard_deviations, expected_sd, atol=1e-12)
+    assert np.allclose(scored.ucb_scores, scored.values + expected_sd, atol=1e-12)

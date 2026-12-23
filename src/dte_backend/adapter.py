@@ -7,12 +7,15 @@ return structured SearchNode children. It cannot judge, allocate, or synthesize.
 from __future__ import annotations
 
 import json
+import logging
 import subprocess
 from collections.abc import Callable, Sequence
 from typing import Any
 
 from .models import DTERunSpec, ExpansionRequest, SearchNode
-from .transition_state import require_completed_transition
+from .transition_state import require_completed_transition, require_substantive_child_content
+
+logger = logging.getLogger(__name__)
 
 ExecutorAdapter = Callable[[ExpansionRequest], list[SearchNode]]
 
@@ -27,6 +30,8 @@ _FORBIDDEN_CONTROLLER_FIELDS = {
     "uncertainty",
     "ucb_score",
     "expansion_budget",
+    "executed_parent_id",
+    "execution_parent_recorded",
 }
 
 
@@ -85,6 +90,17 @@ def validate_adapter_output(parent: SearchNode, child_count: int, raw_output: st
         if not node.claim.strip():
             raise ValueError("executor adapter child claim must be non-empty")
         require_completed_transition(node)
+        audit = require_substantive_child_content(node)
+        if audit.warnings:
+            try:
+                logger.warning(
+                    "advisory content warnings for child %r: %s",
+                    node.node_id,
+                    "; ".join(audit.warnings),
+                )
+            except Exception:
+                # A failing logging handler must not veto an otherwise valid child.
+                pass
         nodes.append(node)
         seen_node_ids.add(node.node_id)
 

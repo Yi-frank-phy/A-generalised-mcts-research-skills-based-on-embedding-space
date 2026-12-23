@@ -49,6 +49,7 @@ def test_validate_adapter_output_rejects_controller_owned_field_presence(field, 
 
 def _transition_fields(label: str) -> dict[str, str]:
     return {
+        "rationale": f"derived rationale for {label}",
         "retrospective_method": f"executed method for {label}",
         "epistemic_change_kind": "new_understanding",
         "epistemic_change": f"observed epistemic shift for {label}",

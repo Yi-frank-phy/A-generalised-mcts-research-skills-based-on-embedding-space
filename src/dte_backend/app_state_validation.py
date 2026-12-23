@@ -29,11 +29,16 @@ from .episode_models import (
     compute_output_hash,
     compute_role_context_manifest_hash,
 )
+from .math_engine import derive_selection_quantile, select_next_index
 from .merge import (
     resolve_merge_aliases,
     validate_merge_application_relation_provenance,
 )
-from .models import SearchNode
+from .models import (
+    ExecutionTransitionRecord,
+    SearchNode,
+    stable_execution_transition_id,
+)
 from .relation_candidates import (
     expected_relation_candidate_id,
     generate_blocking_relation_obligations,
@@ -49,7 +54,7 @@ from .relation_models import (
 )
 from .relation_readiness import evaluate_synthesis_readiness
 from .synthesis import select_provisional_synthesis_nodes
-from .transition_state import require_completed_transition
+from .transition_state import require_completed_transition, snapshot_completed_transition
 
 if TYPE_CHECKING:
     from .app_driver import (
@@ -92,6 +97,10 @@ def _validate_initial_nodes(initial_nodes: list[SearchNode]) -> list[SearchNode]
                 polluted.append(field_name)
         if node.expansion_budget != 0:
             polluted.append("expansion_budget")
+        if node.executed_parent_id is not None:
+            polluted.append("executed_parent_id")
+        if node.execution_parent_recorded:
+            polluted.append("execution_parent_recorded")
         if polluted:
             raise ValueError(
                 f"initial node {node.node_id!r} sets controller-owned fields: "
@@ -547,6 +556,82 @@ def _validate_state_header_and_controller(
             )
         ):
             raise ValueError("persisted controller allocation transition is inconsistent")
+        if record.values and (
+            set(record.values) != record_ids
+            or any(not math.isfinite(val) for val in record.values.values())
+        ):
+            raise ValueError("persisted controller values are inconsistent")
+        if record.realized_returns and any(
+            not math.isfinite(val) for val in record.realized_returns.values()
+        ):
+            raise ValueError("persisted controller realized returns are inconsistent")
+        if record.selection_probabilities and (
+            set(record.selection_probabilities) != record_ids
+            or any(
+                not math.isfinite(prob) or prob < 0.0
+                for prob in record.selection_probabilities.values()
+            )
+            or abs(sum(record.selection_probabilities.values()) - 1.0) > 1e-6
+        ):
+            raise ValueError("persisted controller selection probabilities are inconsistent")
+        if (
+            record.selection_quantile is not None
+            and record.selection_quantile_source is None
+        ):
+            raise ValueError(
+                "persisted controller selection quantile requires selection_quantile_source"
+            )
+        if (
+            record.selection_quantile is not None
+            and record.selection_quantile_source == "deterministic_hash_v1"
+        ):
+            expected_quantile = derive_selection_quantile(
+                run_id=state.run_id,
+                iteration=record.iteration,
+                graph_revision=record.input_graph_revision,
+            )
+            if record.selection_quantile != expected_quantile:
+                raise ValueError(
+                    "persisted deterministic selection quantile disagrees with run coordinates"
+                )
+        if record.allocation_policy == "one_action_boltzmann_v1":
+            if sum(record.allocations.values()) > 1:
+                raise ValueError("one-action controller allocation granted multiple children")
+            if record.selected_parent_node_id is not None:
+                if (
+                    record.selected_parent_node_id not in record_ids
+                    or record.selection_quantile is None
+                    or set(record.selection_probabilities) != record_ids
+                ):
+                    raise ValueError(
+                        "persisted one-action controller selection lacks required fields"
+                    )
+                expected_selected_index = select_next_index(
+                    [
+                        record.selection_probabilities[node_id]
+                        for node_id in record.frontier_node_ids
+                    ],
+                    record.selection_quantile,
+                )
+                if (
+                    record.frontier_node_ids[expected_selected_index]
+                    != record.selected_parent_node_id
+                ):
+                    raise ValueError(
+                        "persisted one-action selected parent disagrees with probabilities and quantile"
+                    )
+                expected_allocations = {
+                    node_id: (1 if node_id == record.selected_parent_node_id else 0)
+                    for node_id in record.frontier_node_ids
+                }
+                if record.allocations != expected_allocations:
+                    raise ValueError(
+                        "persisted one-action allocations disagree with selected parent"
+                    )
+            elif sum(record.allocations.values()) != 0:
+                raise ValueError(
+                    "persisted one-action transition allocated children without a selected parent"
+                )
         previous_output_revision = record.output_graph_revision
     if state.controller_iteration_records:
         if state.previous_spatial_entropy != state.controller_iteration_records[-1].spatial_entropy:
@@ -1333,6 +1418,90 @@ def _validate_producer_provenance_and_relations(
             or state.controller_iteration == 0
         ):
             raise ValueError("persisted positive expansion budget lacks controller allocation facts")
+
+    transitions_by_id: dict[str, ExecutionTransitionRecord] = {}
+    for record in state.execution_transitions:
+        if record.transition_id in transitions_by_id:
+            raise ValueError("persisted execution transitions contain duplicate transition IDs")
+        transitions_by_id[record.transition_id] = record
+
+    expected_committed_transition_ids: set[str] = set()
+    initial_node_ids = {node.node_id for node in state.initial_nodes}
+    nodes_by_id = {node.node_id: node for node in state.nodes}
+
+    for episode in state.episodes:
+        if episode.role != "executor" or episode.committed_attempt_id is None:
+            continue
+        attempt = next(
+            item for item in episode.attempts if item.attempt_id == episode.committed_attempt_id
+        )
+        result = attempt.committed_result
+        outcome = attempt.commit_outcome
+        assert result is not None and isinstance(result.structured_output, ExecutorEpisodeOutput)
+        assert outcome is not None
+        parent_id = attempt.request.parent_node_id
+        assert parent_id is not None
+        if attempt.request.executor_payload is not None:
+            parent_snapshot = snapshot_completed_transition(
+                attempt.request.executor_payload.parent
+            )
+        else:
+            parent_snapshot = snapshot_completed_transition(
+                SearchNode.model_validate(producer_origins[parent_id])
+            )
+        for candidate in result.structured_output.nodes:
+            child_snapshot = snapshot_completed_transition(candidate)
+            expected_id = stable_execution_transition_id(
+                run_id=state.run_id,
+                episode_id=episode.episode_id,
+                parent_node_id=parent_id,
+                child_node_id=candidate.node_id,
+            )
+            expected_committed_transition_ids.add(expected_id)
+            record = transitions_by_id.get(expected_id)
+            if (
+                record is None
+                or record.provenance_status != "committed_execution"
+                or record.run_id != state.run_id
+                or record.episode_id != episode.episode_id
+                or record.attempt_id != attempt.attempt_id
+                or record.output_hash != attempt.result_hash
+                or record.graph_revision_before != outcome.graph_revision_before
+                or record.graph_revision_after != outcome.graph_revision_after
+                or record.parent_node_id != parent_id
+                or record.child_node_id != candidate.node_id
+                or record.parent_transition != parent_snapshot
+                or record.child_transition != child_snapshot
+            ):
+                raise ValueError(
+                    "persisted execution transition disagrees with committed Executor provenance"
+                )
+            child_node = nodes_by_id.get(candidate.node_id)
+            if (
+                child_node is None
+                or child_node.executed_parent_id != parent_id
+                or not child_node.execution_parent_recorded
+            ):
+                raise ValueError(
+                    "persisted Executor child node disagrees with committed execution parent"
+                )
+
+    for record in state.execution_transitions:
+        if record.provenance_status == "committed_execution":
+            if record.transition_id not in expected_committed_transition_ids:
+                raise ValueError(
+                    "persisted execution transitions contain an unexpected committed record"
+                )
+        elif record.provenance_status == "legacy_inferred_unverified":
+            if not state.legacy_provenance_compatibility:
+                raise ValueError(
+                    "legacy_inferred_unverified execution transition requires legacy compatibility mode"
+                )
+
+    for initial_id in initial_node_ids:
+        initial_node = nodes_by_id.get(initial_id)
+        if initial_node is not None and initial_node.executed_parent_id is not None:
+            raise ValueError("persisted initial node cannot record an executed parent")
 
     aliases = resolve_merge_aliases(
         state.merge_applications,

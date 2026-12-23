@@ -7,6 +7,7 @@ state defined by docs/PHYSICS.md.
 
 from __future__ import annotations
 from collections import OrderedDict
+from collections.abc import Sequence
 from copy import deepcopy
 import math
 from pathlib import Path
@@ -16,7 +17,7 @@ import weakref
 from .cache import DTECache, EmbeddingCacheNamespace
 from .context_envelope import semantic_embedding_text
 from .embedding import EmbeddingProvider, GeminiEmbedding2Provider, HashEmbeddingProvider
-from .models import SearchNode
+from .models import ExecutionTransitionRecord, SearchNode
 from .new_controller import FrozenReferenceAtlas, FrontierControllerState, freeze_reference_atlas, score_frontier
 from .reference_atlas import combined_reference_nodes
 from .transition_state import canonical_transition_text, require_completed_transition
@@ -168,33 +169,7 @@ class _CachedTransitionProvider:
                 resolved[text] = validated
                 new_entries[text] = list(validated)
 
-            snapshot = deepcopy(self._cache.__dict__)
-            raw_path = getattr(self._cache, "path", None)
-            path = Path(raw_path) if raw_path is not None else None
-            existed = bool(path is not None and path.exists())
-            contents = path.read_bytes() if existed and path is not None else None
-            raw_db_path = getattr(self._cache, "transition_db_path", None)
-            db_path = Path(raw_db_path) if raw_db_path is not None else None
-            db_existed = bool(db_path is not None and db_path.exists())
-            db_contents = db_path.read_bytes() if db_existed and db_path is not None else None
-            try:
-                self._cache.set_transition_embeddings(new_entries, namespace=self._namespace)
-            except Exception:
-                self._cache.__dict__.clear()
-                self._cache.__dict__.update(deepcopy(snapshot))
-                if path is not None:
-                    if existed:
-                        assert contents is not None
-                        path.write_bytes(contents)
-                    elif path.exists():
-                        path.unlink()
-                if db_path is not None:
-                    if db_existed:
-                        assert db_contents is not None
-                        db_path.write_bytes(db_contents)
-                    elif db_path.exists():
-                        db_path.unlink()
-                raise
+            self._cache.set_transition_embeddings(new_entries, namespace=self._namespace)
 
         return [list(resolved[text]) for text in texts]
 
@@ -309,6 +284,7 @@ def estimate_frontier_kde_state(
     graph_k: int = 2,
     volume_bandwidth: float = 1.0,
     reference_roots: list[SearchNode] | None = None,
+    execution_transitions: Sequence[ExecutionTransitionRecord] | None = None,
 ) -> tuple[list[SearchNode], FrontierControllerState]:
     """Score live completed transitions on a frozen method-space atlas."""
 
@@ -353,6 +329,7 @@ def estimate_frontier_kde_state(
         atlas=atlas,
         provider=transition_provider,
         volume_bandwidth=volume_bandwidth,
+        execution_transitions=execution_transitions,
     )
     for node, embedding, value, rho, sd, ucb in zip(
         frontier,

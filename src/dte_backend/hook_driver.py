@@ -2079,6 +2079,8 @@ def step_session(
     session_id: str,
     turn_id: str,
     capability: str,
+    *,
+    selection_quantile: float | None = None,
 ) -> HookDriverReceipt | HookRequestReference:
     with session_lock(session_id):
         manifest = _require_operable(session_id, turn_id, capability)
@@ -2097,6 +2099,7 @@ def step_session(
         outcome = next_app_episode(
             manifest.run_dir or "",
             execution_context=_execution_context(manifest, capability),
+            selection_quantile=selection_quantile,
         )
         state = load_app_run(manifest.run_dir or "")
         _sync_from_state(manifest, state)

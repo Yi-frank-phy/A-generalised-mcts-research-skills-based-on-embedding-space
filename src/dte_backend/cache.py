@@ -126,8 +126,10 @@ class DTECache:
         entries: Mapping[str, list[float]],
         namespace: EmbeddingCacheNamespace = DEFAULT_EMBEDDING_NAMESPACE,
     ) -> None:
-        for canonical_text, embedding in entries.items():
-            key = transition_embedding_cache_key(canonical_text, namespace=namespace)
-            self.embeddings[key] = list(embedding)
+        staged = {
+            transition_embedding_cache_key(canonical_text, namespace=namespace): list(embedding)
+            for canonical_text, embedding in entries.items()
+        }
+        self.embeddings.update(staged)
 
 

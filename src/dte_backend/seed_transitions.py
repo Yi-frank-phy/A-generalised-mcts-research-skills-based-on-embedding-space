@@ -1,15 +1,26 @@
-"""Cold-start completed transitions for the `new` release line."""
+"""Fallback cold-start completed transitions for the `new` release line.
+
+These four problem-independent transitions serve as fallback convenience seeds
+for standalone ``runner.py`` when no ``initial_nodes`` are provided. App-native
+``hook-driver init`` / ``create_app_run`` accepts caller-supplied
+problem-specific ``initial_nodes``, and the frozen reference atlas combines the
+packaged 128 cells with each run's unique initial transitions.
+"""
 
 from __future__ import annotations
 from .models import DTERunSpec, SearchNode
 
 
 def seed_frontier(spec: DTERunSpec) -> tuple[list[SearchNode], dict[str, object]]:
-    """Create four completed initialization transitions, not prospective states.
+    """Create four fallback completed initialization transitions, not prospective states.
 
-    Canonical transition fields remain problem-independent so the packaged
-    frozen reference atlas stays reusable across tasks, while claim, rationale,
-    assumptions, and risks ground each route in the current problem and goal.
+    Used by standalone ``runner.py`` when no ``initial_nodes`` are supplied.
+    App-native ``hook-driver init`` / ``create_app_run`` accepts caller-supplied
+    problem-specific ``initial_nodes``, and the frozen reference atlas combines
+    the packaged 128 cells with each run's unique initial transitions. Canonical
+    transition fields remain problem-independent so the packaged reference atlas
+    stays reusable across tasks, while claim, rationale, assumptions, and risks
+    ground each route in the current problem and goal.
     """
 
     base_constraints = list(spec.constraints)

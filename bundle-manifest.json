@@ -3,8 +3,8 @@
   "files": [
     {
       "path": "SKILL.md",
-      "size": 30160,
-      "sha256": "2a18332958ac0d85ce73c55323c9b3ea620e40c2d1976c52bea9e3c1b6c5647c"
+      "size": 30388,
+      "sha256": "db193e1cbe568b2fe2f2bf3a96d57c917034872209c35f52a20db2cfa1764f28"
     },
     {
       "path": "hooks/dte_enforcement_hook.py",
@@ -13,13 +13,13 @@
     },
     {
       "path": "prompts/DTE_STATIC_PREFIX.md",
-      "size": 10498,
-      "sha256": "50de7ccda9de80a90b271c2008a00fcc1c9d0d7edda3208de908345684ff701c"
+      "size": 10730,
+      "sha256": "e3c779a2ddf086a7a1f934e71119a2595e109d0ee7bd89bac276db91e5e4f26d"
     },
     {
       "path": "prompts/executor_subagent.md",
-      "size": 3971,
-      "sha256": "c23195ba253f1162238ea1283ebe7ce314db096adf129f7943df43884bad99f7"
+      "size": 4042,
+      "sha256": "17c24755cd516f5f55329774563878a306d5cf472eb934c34b9e419dcc29e5c5"
     },
     {
       "path": "prompts/relation_oracle.md",
@@ -358,8 +358,8 @@
     },
     {
       "path": "src/dte_backend/transition_state.py",
-      "size": 5072,
-      "sha256": "3a14308f7d01f7abf700f3c7666bbac249866617cd5fac9b9cd3c8a13eff037a"
+      "size": 5027,
+      "sha256": "bf59340715b509b98b21ca919831ed18bed3274ab3ffabd9332f31002119ba5f"
     },
     {
       "path": "src/dte_backend/validators.py",
@@ -367,5 +367,5 @@
       "sha256": "b7c578325f60737a6feda3660fd6c53b4d15782a3c931cf2a5e6718591ce4092"
     }
   ],
-  "bundle_sha256": "962bb2b8c4bb07bc201dafa058d80a96383bc13a6c0b5d7f0ff41f803aee0222"
+  "bundle_sha256": "2adc689b622433cbbeab52b221c5ee5832c3715483d0f912b4832d1dd08b18e5"
 }

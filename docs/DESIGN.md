@@ -8,7 +8,7 @@ The repository has two parallel release lines: `old` preserves the direct-node-e
 
 ## New runtime data contract
 
-Every actively searchable node carries a completed research transition: non-empty `retrospective_method`, `epistemic_change_kind` in `new_understanding | sharper_unknown | no_material_change`, and non-empty `epistemic_change`. The canonical controller embedding contains only those fields. Claim, rationale, question/context, Judge score, parent IDs, UCB, allocation, and runtime metadata are excluded. Seed producers and Executor outputs must supply the transition fields; the new controller fails closed otherwise.
+Every actively searchable node carries a completed research transition: non-empty `retrospective_method`, `epistemic_change_kind` in `new_understanding | sharper_unknown | no_material_change`, and non-empty `epistemic_change`. The canonical controller embedding (`METHOD_EPISTEMIC_TRANSITION_V2`) contains only `(retrospective_method, epistemic_change)`; `epistemic_change_kind` is preserved as required structured metadata and excluded from the scoring vector (per the 2026-12-20 field ablation). Claim, rationale, question/context, Judge score, parent IDs, UCB, allocation, and runtime metadata are excluded. Seed producers and Executor outputs must supply the transition fields; the new controller fails closed otherwise.
 
 ## Frozen reference atlas
 
@@ -23,6 +23,8 @@ The atlas is a numerical landmark/quadrature structure, not a discrete ontology 
 The production `dte_backend` path on `new` owns the proper-volume implementation; `dte_nextgen` is removed after migration. Each iteration embeds completed transitions, evaluates their continuous off-atlas distance and proper-volume fields against the frozen atlas, reconstructs proper-volume historical returns and local `V`, computes live occupancy and entropy-matched reward `SD` from that same continuous reward field, forms `U=V+SD`, entropy-matches the one-action Boltzmann allocator under hard budgets, executes the selected continuation, commits completed children, retires consumed parents, and repeats.
 
 Judge remains an observable research-assessment role for provenance/risk/synthesis support. Its score is not controller value on `new`.
+
+Controller uncertainty `SD` is always computed deterministically from proper-volume geometry via the entropy-matched Boltzmann distribution; neural-network-predicted `SD` is strictly prohibited. In DTE's mathematical formulation, predicting where the next transition vector lands (the next-step geometric distribution) and taking its expected proper-volume return `V` / dispersion `SD` are one unified relation, not contradictory objectives.
 
 ## Persistence
 

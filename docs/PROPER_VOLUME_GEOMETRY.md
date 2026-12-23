@@ -40,6 +40,8 @@ U = V + SD
 
 `V` and `SD` therefore refer to the mean and standard deviation of the same proper-volume reward variable. No empirical bridge is needed to make a geometric width commensurate with an unrelated reward.
 
+Do not misread "predicting where the next transition vector lands (the next-step geometric distribution)" and "estimating expected return `V`" as two conflicting targets: once a next-step landing distribution `q` over research space is known, pushing `q` through `D_x(r)` directly yields both expected return `V = E_q[D]` and dispersion `SD = Std_q[D]`. In production, controller `SD` must always be computed deterministically from proper-volume geometry, never predicted by a neural network SD head.
+
 ## 3. Historical lineage — do not collapse these stages
 
 ### 2026-08-12 — public PR #42: empirical angular calibration

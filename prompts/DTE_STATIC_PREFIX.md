@@ -86,7 +86,7 @@ Strategy generation creates mutually distinct initial completed-transition Searc
 
 ### EvolutionController
 
-EvolutionController is the deterministic mathematical controller. It embeds only the canonical completed-transition triple `(retrospective_method, epistemic_change_kind, epistemic_change)` against a frozen reference atlas, computes continuous proper-volume displacements, local realized value `V`, occupancy-derived entropy, Boltzmann reward `SD`, `U = V + SD`, and Boltzmann expansion allocation under hard budgets. It is backend Python logic, not a free-form LLM role.
+EvolutionController is the deterministic mathematical controller. It embeds only the canonical completed-transition pair `(retrospective_method, epistemic_change)` (`METHOD_EPISTEMIC_TRANSITION_V2`; `epistemic_change_kind` stays required structured metadata excluded from the scoring vector) against a frozen reference atlas, computes continuous proper-volume displacements, local realized value `V`, occupancy-derived entropy, deterministic geometric Boltzmann reward `SD` (never neural-network-predicted SD), `U = V + SD`, and Boltzmann expansion allocation under hard budgets. It is backend Python logic, not a free-form LLM role.
 
 ### Executor
 
@@ -193,7 +193,7 @@ The main agent must not skip validation hooks when consuming machine-facing outp
 
 For real geometry, DTE uses max-dimensional Gemini Embedding 2 or an equivalent high-quality embedding provider. The default dimension is 3072. Lower dimensions are debug/fallback profiles only.
 
-The controller embeds only canonical completed-transition triples `(retrospective_method, epistemic_change_kind, epistemic_change)` against the frozen reference atlas. Subagents never supply embedding vectors or override controller geometry.
+The controller embeds only canonical completed-transition pairs `(retrospective_method, epistemic_change)` (`METHOD_EPISTEMIC_TRANSITION_V2`, excluding `epistemic_change_kind` from the scoring vector) against the frozen reference atlas. Subagents never supply embedding vectors or override controller geometry.
 
 ## Budget discipline
 

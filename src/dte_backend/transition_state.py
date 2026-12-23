@@ -91,11 +91,10 @@ def audit_node_content_sufficiency(node: SearchNode) -> list[str]:
 
 
 def canonical_transition_text(node: SearchNode) -> str:
-    method, kind, change = require_completed_transition(node)
+    method, _kind, change = require_completed_transition(node)
     return (
-        "METHOD_EPISTEMIC_TRANSITION_V1\n"
+        "METHOD_EPISTEMIC_TRANSITION_V2\n"
         f"RETROSPECTIVE_METHOD:\n{method}\n\n"
-        f"EPISTEMIC_CHANGE_KIND:\n{kind}\n\n"
         f"EPISTEMIC_CHANGE:\n{change}"
     )
 

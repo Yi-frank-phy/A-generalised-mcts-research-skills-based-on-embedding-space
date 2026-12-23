@@ -24,11 +24,12 @@ epistemic_change_kind: new_understanding | sharper_unknown | no_material_change
 epistemic_change: non-empty string
 ```
 
-The canonical controller embedding is derived only from the completed transition `(method, epistemic change)` contract defined in `docs/PHYSICS.md`.
+The canonical controller embedding (`METHOD_EPISTEMIC_TRANSITION_V2`) is derived only from `(retrospective_method, epistemic_change)` as defined in `docs/PHYSICS.md`; `epistemic_change_kind` remains required structured metadata on every active node and is excluded from the canonical scoring embedding.
 
 The following fields are not part of canonical controller embedding:
 
 ```text
+epistemic_change_kind (required node metadata; excluded from canonical scoring embedding)
 claim
 rationale
 question/context Q
@@ -168,6 +169,8 @@ The final `new` tree should not retain active development handoffs, intermediate
 On branch `new`, the following must not regain production authority without an explicit theory change to `docs/PHYSICS.md`:
 
 - direct claim embedding as controller state;
+- embedding `epistemic_change_kind` inside the canonical scoring vector (`METHOD_EPISTEMIC_TRANSITION_V1`);
+- neural-network-predicted `SD` / learned Gaussian-SD critic heads (`SD` must always be computed deterministically from proper-volume geometry);
 - ordinary RBF-KDE `1/sqrt(N rho)` uncertainty;
 - Judge score as `V`;
 - MMD return as canonical `V` evidence;

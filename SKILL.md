@@ -111,7 +111,7 @@ Every active node supplied to `hook-driver init` or returned by an Executor must
 - explicit `assumptions`, `evidence`, and `risks` — a `new_understanding` node must be grounded by at least one non-empty assumption, evidence item, or risk, and expected/speculative claims must never be upgraded to observed evidence without new support (no evidence ratcheting);
 - accurate `node_type` (`candidate`, `evidence`, `counterexample`, `merge`) and honest `no_material_change` when execution produced no genuine epistemic shift.
 
-On the `new` release line, the controller embeds **only** `(retrospective_method, epistemic_change_kind, epistemic_change)` against the frozen reference atlas. Keep those fields crisp and distinct from `claim` (do not copy `claim` verbatim into `epistemic_change`). Active producer boundaries (`hook-driver init` / `create_app_run`, `validate_adapter_output`, and `commit_episode_result`) fail closed on missing or blank completed transitions.
+On the `new` release line, the controller embeds **only** `(retrospective_method, epistemic_change)` (`METHOD_EPISTEMIC_TRANSITION_V2`) against the frozen reference atlas; `epistemic_change_kind` remains required structured metadata on the node and is excluded from the scoring vector. Keep those fields crisp and distinct from `claim` (do not copy `claim` verbatim into `epistemic_change`). Active producer boundaries (`hook-driver init` / `create_app_run`, `validate_adapter_output`, and `commit_episode_result`) fail closed on missing or blank completed transitions.
 
 Relation v2 receives only blinded node material and direct evidence; never
 reconstruct or request backend selection, materiality, priority, or
@@ -438,7 +438,7 @@ from dte_backend.prompt_builder import build_cached_subagent_prompt
 
 ## Backend semantic cache rule
 
-This is separate from LLM prefix cache. The backend caches canonical transition embeddings using the completed-transition triple (`retrospective_method`, `epistemic_change_kind`, `epistemic_change`).
+This is separate from LLM prefix cache. The backend caches canonical transition embeddings using the canonical transition pair (`retrospective_method`, `epistemic_change`) (`METHOD_EPISTEMIC_TRANSITION_V2`); `epistemic_change_kind` stays required node metadata and is excluded from the scoring vector.
 
 Preserve in SearchNodes:
 

@@ -92,11 +92,15 @@ def validate_adapter_output(parent: SearchNode, child_count: int, raw_output: st
         require_completed_transition(node)
         audit = require_substantive_child_content(node)
         if audit.warnings:
-            logger.warning(
-                "advisory content warnings for child %r: %s",
-                node.node_id,
-                "; ".join(audit.warnings),
-            )
+            try:
+                logger.warning(
+                    "advisory content warnings for child %r: %s",
+                    node.node_id,
+                    "; ".join(audit.warnings),
+                )
+            except Exception:
+                # A failing logging handler must not veto an otherwise valid child.
+                pass
         nodes.append(node)
         seen_node_ids.add(node.node_id)
 

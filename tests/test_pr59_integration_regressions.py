@@ -629,3 +629,71 @@ def test_validation_rejects_selection_quantile_without_source(tmp_path: Path) ->
 
     with pytest.raises(ValueError, match="selection_quantile_source"):
         app_driver.load_app_run(run_dir)
+
+
+@pytest.mark.parametrize("boundary", ["adapter", "episode"])
+@pytest.mark.parametrize("prefix", ["待确认：", "尚需确认的是"])
+def test_substantive_chinese_uncertainty_prefix_is_accepted(
+    boundary: str,
+    prefix: str,
+) -> None:
+    parent = completed_node(node_id="p", claim="哪些实对称矩阵可以同时正交对角化？")
+    row = dict(
+        node_id="c",
+        parent_ids=["p"],
+        claim="若两个实对称矩阵同时正交对角化，则它们可交换。",
+        rationale="在同一正交基下两个矩阵均为对角矩阵，故乘积与次序无关。换回原基后等式仍成立。",
+        retrospective_method="我把乘积换到共同的对角基，再把交换关系换回原基。",
+        epistemic_change_kind="sharper_unknown",
+        epistemic_change=(
+            prefix
+            + "可交换性是否也充分，特别是第一个矩阵有重特征值时，第二个矩阵是否保持每个特征子空间。"
+        ),
+    )
+    if boundary == "adapter":
+        accepted = validate_adapter_output(parent, 1, [row])
+        assert accepted[0].epistemic_change == row["epistemic_change"]
+    else:
+        graph = EpisodeGraph(nodes=[parent])
+        req = build_executor_episode_request(
+            graph,
+            parent,
+            run_id="demo",
+            iteration=1,
+            max_returned_children=1,
+            objective="Study the converse.",
+        )
+        outcome = commit_episode_result(
+            graph, req, _episode_result(req, [ExecutorNodeCandidate(**row)])
+        )
+        assert outcome.accepted, outcome
+
+
+def test_broken_advisory_logging_handler_does_not_reject_valid_child() -> None:
+    import dte_backend.adapter as adapter_module
+
+    class BrokenSink(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            raise OSError("advisory sink unavailable")
+
+    parent = completed_node(node_id="p", claim="Which even squares are odd?")
+    child = dict(
+        node_id="c",
+        parent_ids=["p"],
+        claim="An even square is divisible by four.",
+        rationale="The square of 2k is 4k squared.",
+        retrospective_method="I squared the representation 2k.",
+        epistemic_change_kind="new_understanding",
+        epistemic_change="An even square is divisible by four.",
+    )
+    assert adapter_module.validate_adapter_output(parent, 1, [child])[0].node_id == "c"
+
+    sink = BrokenSink()
+    old_level = adapter_module.logger.level
+    adapter_module.logger.setLevel(logging.WARNING)
+    adapter_module.logger.addHandler(sink)
+    try:
+        assert adapter_module.validate_adapter_output(parent, 1, [child])[0].node_id == "c"
+    finally:
+        adapter_module.logger.removeHandler(sink)
+        adapter_module.logger.setLevel(old_level)

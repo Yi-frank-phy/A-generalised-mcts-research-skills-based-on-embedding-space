@@ -41,6 +41,9 @@ _WRAPPER_CHARS = frozenset(ch for pair in _OUTER_WRAPPERS for ch in pair)
 _SYMBOL_FILLERS = frozenset("~+=<>`|\uff5e^")
 _SEP_CLASS = r"[:\uff1a\-\u2013\u2014\uff0d]"
 
+# An uncertainty label can introduce a specific open question.
+_FILLER_SUFFIX = r"(?:\u7a0d\u540e\u586b\u5199|\u7a0d\u540e\u8865\u5145|\u5f85\u8865\u5145|\u5f85\u586b\u5199|\u5f85\u5b8c\u5584|\u5f85\u5b9a|\u8865\u9f50|(?i:todo|tbd))"
+
 _UNAMBIGUOUS_PLACEHOLDER_PATTERNS = (
     re.compile(
         r"^(?:todo|tbd|tba|fixme|xxx|wip|placeholder|n/?a|none|null|nil|stub|dummy|pending|empty|untitled)$",
@@ -78,13 +81,13 @@ _UNAMBIGUOUS_PLACEHOLDER_PATTERNS = (
         r"^\u5f85(?:\u8865\u5145|\u5b8c\u5584|\u586b\u5199|\u586b\u5145|\u5b8c\u6210|\u8865|\u5199|\u5b9a|\u786e\u8ba4|\u7eed)(?:\u5185\u5bb9|\u8bf4\u660e|\u7ec6\u8282|\u7406\u7531|\u65b9\u6cd5|\u7ed3\u8bba)?$",
     ),
     re.compile(
-        rf"^\u5f85(?:\u8865\u5145|\u5b8c\u5584|\u586b\u5199|\u586b\u5145|\u5b8c\u6210|\u8865|\u5199|\u5b9a|\u786e\u8ba4|\u7eed)\s*{_SEP_CLASS}\s*\S+.*$",
+        rf"^\u5f85(?:\u8865\u5145|\u5b8c\u5584|\u586b\u5199|\u586b\u5145|\u5b8c\u6210|\u8865|\u5199|\u5b9a|\u786e\u8ba4|\u7eed)\s*{_SEP_CLASS}\s*{_FILLER_SUFFIX}$",
     ),
     re.compile(
         r"^(?:\u5360\u4f4d(?:\u7b26|\u6587\u672c|\u5185\u5bb9|\u9879|\u5b57\u6bb5)?|\u6682\u7565|\u4ece\u7565|\u7565|\u6682\u65e0(?:\u5185\u5bb9|\u8bf4\u660e|\u6570\u636e|\u7ed3\u8bba|\u4f9d\u636e)?|\u65e0\u5185\u5bb9|\u672a\u586b\u5199|\u672a\u5b8c\u6210|\u672a\u5b9a|\u7a7a\u767d)$",
     ),
     re.compile(
-        rf"^\u5360\u4f4d(?:\u7b26|\u6587\u672c|\u5185\u5bb9)?\s*{_SEP_CLASS}\s*\S+.*$",
+        rf"^\u5360\u4f4d(?:\u7b26|\u6587\u672c|\u5185\u5bb9)?\s*{_SEP_CLASS}\s*{_FILLER_SUFFIX}$",
     ),
 )
 

@@ -416,7 +416,7 @@ def test_command_adapter_conforms_to_agent_episode_protocol(tmp_path):
         "import json, sys\n"
         "r=json.loads(sys.stdin.read())\n"
         "p=r['parent']['node_id']\n"
-        "print(json.dumps({'nodes':[{'node_id':'cmd-child','claim':'command','parent_ids':[p], 'retrospective_method':'command continuation', 'epistemic_change_kind':'new_understanding', 'epistemic_change':'command child created'}]}))\n",
+        "print(json.dumps({'nodes':[{'node_id':'cmd-child','claim':'command','rationale':'command continuation rationale','parent_ids':[p], 'retrospective_method':'command continuation', 'epistemic_change_kind':'new_understanding', 'epistemic_change':'command child created'}]}))\n",
         encoding="utf-8",
     )
     graph = make_graph()

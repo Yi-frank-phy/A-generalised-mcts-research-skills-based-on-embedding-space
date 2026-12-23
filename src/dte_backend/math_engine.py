@@ -6,6 +6,7 @@ node scores/features into UCB scores and expansion budgets.
 
 from __future__ import annotations
 
+import hashlib
 import math
 from typing import Sequence
 
@@ -33,6 +34,77 @@ def calculate_ucb(
 
     del tau, c_explore
     return float(score + uncertainty)
+
+
+def boltzmann_probabilities(
+    scores: Sequence[float],
+    temperature: float,
+) -> list[float]:
+    """Return normalized Boltzmann probabilities for finite allocation values."""
+
+    if not scores:
+        return []
+    values = np.asarray(scores, dtype=float)
+    if not np.isfinite(values).all():
+        raise ValueError("scores must be finite")
+    temp = float(temperature)
+    if not math.isfinite(temp):
+        raise ValueError("temperature must be finite")
+
+    if temp <= 0.0:
+        # Exact T -> 0 limit: only true maximizers have support. Do not use an
+        # epsilon temperature here; a merely near-maximal branch must receive
+        # zero probability in the canonical zero-temperature state.
+        max_value = float(np.max(values))
+        winners = values == max_value
+        probs = winners.astype(float) / float(np.sum(winners))
+    else:
+        # Shift by max before scaling to avoid overflow at small positive T.
+        log_weights = (values - float(np.max(values))) / temp
+        weights = np.exp(log_weights)
+        probs = weights / np.sum(weights)
+
+    return [float(p) for p in probs]
+
+
+def select_next_index(probabilities: Sequence[float], quantile: float) -> int:
+    """Deterministically select one index from a probability vector and quantile in [0, 1)."""
+
+    probs = np.asarray(probabilities, dtype=float)
+    if probs.ndim != 1 or probs.size == 0:
+        raise ValueError("probabilities must be a non-empty 1D sequence")
+    if not np.isfinite(probs).all():
+        raise ValueError("probabilities must be finite")
+    if np.any(probs < 0.0):
+        raise ValueError("probabilities must be nonnegative")
+
+    q = float(quantile)
+    if not math.isfinite(q) or not (0.0 <= q < 1.0):
+        raise ValueError("quantile must be finite and in [0, 1)")
+
+    total = float(np.sum(probs))
+    if total <= 0.0:
+        raise ValueError("probabilities must have positive total mass")
+
+    cumulative = np.cumsum(probs / total)
+    return min(int(np.searchsorted(cumulative, q, side="right")), len(probs) - 1)
+
+
+def derive_selection_quantile(
+    *,
+    run_id: str,
+    iteration: int,
+    graph_revision: int,
+    selection_seed: int = 0,
+) -> float:
+    """Derive a deterministic selection quantile in [0, 1) from run coordinates."""
+
+    payload = (
+        f"dte-selection-quantile.v1\x1f{run_id}\x1f{selection_seed}\x1f"
+        f"{iteration}\x1f{graph_revision}"
+    ).encode("utf-8")
+    digest = hashlib.sha256(payload).digest()
+    return (int.from_bytes(digest[:8], "big") >> 11) / float(1 << 53)
 
 
 def boltzmann_allocation(
@@ -63,20 +135,7 @@ def boltzmann_allocation(
         raise ValueError("scores and node_ids must have equal length")
 
     values = np.asarray(scores, dtype=float)
-    if float(temperature) <= 0.0:
-        # Exact T -> 0 limit: only true maximizers have support. Do not use an
-        # epsilon temperature here; a merely near-maximal branch must receive
-        # zero probability in the canonical zero-temperature state.
-        max_value = float(np.max(values))
-        winners = values == max_value
-        probs = winners.astype(float) / float(np.sum(winners))
-    else:
-        # log-sum-exp for numerical stability at finite positive temperature
-        log_weights = values / float(temperature)
-        max_log_weight = float(np.max(log_weights))
-        weights = np.exp(log_weights - max_log_weight)
-        probs = weights / np.sum(weights)
-
+    probs = np.asarray(boltzmann_probabilities(scores, temperature), dtype=float)
     quotas = probs * allocation_mass_per_iteration
     return discretize_allocation(
         quotas,
@@ -105,6 +164,27 @@ def discretize_allocation(
         else int(math.ceil(float(quota)))
         for quota in quotas
     ]
+    if sum(tentative) == 0 and any(float(q) > 0.0 for q in quotas):
+        # Prevent zero-slot collapse when positive mass is spread thin across
+        # many frontier nodes (e.g. quotas < 0.5 rounding individually to 0).
+        positive_indices = [i for i, q in enumerate(quotas) if float(q) > 0.0]
+        target_slots = min(
+            max_children_per_iteration,
+            len(positive_indices),
+            max(1, int(math.floor(sum(float(q) for q in quotas) + 0.5))),
+        )
+        positive_indices.sort(
+            key=lambda i: (
+                -float(quotas[i]),
+                -float(allocation_values[i]),
+                str(node_ids[i]),
+                i,
+            )
+        )
+        allocation = [0 for _ in tentative]
+        for index in positive_indices[:target_slots]:
+            allocation[index] = 1
+        return allocation
     if sum(tentative) <= max_children_per_iteration:
         return tentative
 
@@ -121,6 +201,80 @@ def discretize_allocation(
     for _, _, _, _, index in slots[:max_children_per_iteration]:
         allocation[index] += 1
     return allocation
+
+
+def _frontier_allocation_inputs(
+    nodes: list[SearchNode],
+    *,
+    tau: float,
+    c_explore: float,
+    allocation_metric: str,
+) -> tuple[list[SearchNode], list[float], list[float], list[float], list[float]]:
+    frontier = [n for n in nodes if n.status == "frontier"]
+    scores = [float(n.score if n.score is not None else n.confidence) for n in frontier]
+    uncertainties = [float(n.uncertainty if n.uncertainty is not None else 0.0) for n in frontier]
+    ucb_scores = [
+        float(node.ucb_score)
+        if node.ucb_score is not None
+        else calculate_ucb(score, uncertainty, tau=tau, c_explore=c_explore)
+        for node, score, uncertainty in zip(frontier, scores, uncertainties)
+    ]
+
+    if allocation_metric == "ucb":
+        allocation_values = ucb_scores
+    elif allocation_metric == "score":
+        allocation_values = scores
+    else:
+        raise ValueError("allocation_metric must be 'ucb' or 'score'")
+
+    return frontier, scores, uncertainties, ucb_scores, allocation_values
+
+
+def allocate_one_action_frontier(
+    nodes: list[SearchNode],
+    *,
+    max_children_per_iteration: int,
+    temperature: float,
+    selection_quantile: float,
+    tau: float = 1.0,
+    c_explore: float = 1.0,
+    allocation_metric: str = "ucb",
+) -> tuple[list[AllocationResult], dict[str, float], str | None]:
+    """Select at most one frontier parent according to Boltzmann probabilities."""
+
+    frontier, scores, uncertainties, ucb_scores, allocation_values = _frontier_allocation_inputs(
+        nodes,
+        tau=tau,
+        c_explore=c_explore,
+        allocation_metric=allocation_metric,
+    )
+    if not frontier:
+        return [], {}, None
+
+    probs = boltzmann_probabilities(allocation_values, temperature)
+    prob_by_id = {node.node_id: float(prob) for node, prob in zip(frontier, probs)}
+
+    if max_children_per_iteration <= 0:
+        budgets = [0 for _ in frontier]
+        selected_node_id: str | None = None
+    else:
+        selected_index = select_next_index(probs, selection_quantile)
+        selected_node_id = frontier[selected_index].node_id
+        budgets = [1 if index == selected_index else 0 for index in range(len(frontier))]
+
+    allocations = [
+        AllocationResult(
+            node_id=node.node_id,
+            score=score,
+            uncertainty=uncertainty,
+            ucb_score=ucb,
+            expansion_budget=budget,
+        )
+        for node, score, uncertainty, ucb, budget in zip(
+            frontier, scores, uncertainties, ucb_scores, budgets
+        )
+    ]
+    return allocations, prob_by_id, selected_node_id
 
 
 def allocate_frontier(
@@ -144,22 +298,12 @@ def allocate_frontier(
     pure-value allocation behavior as an explicit compatibility option.
     """
 
-    frontier = [n for n in nodes if n.status == "frontier"]
-    scores = [float(n.score if n.score is not None else n.confidence) for n in frontier]
-    uncertainties = [float(n.uncertainty if n.uncertainty is not None else 0.0) for n in frontier]
-    ucb_scores = [
-        float(node.ucb_score)
-        if node.ucb_score is not None
-        else calculate_ucb(score, uncertainty, tau=tau, c_explore=c_explore)
-        for node, score, uncertainty in zip(frontier, scores, uncertainties)
-    ]
-
-    if allocation_metric == "ucb":
-        allocation_values = ucb_scores
-    elif allocation_metric == "score":
-        allocation_values = scores
-    else:
-        raise ValueError("allocation_metric must be 'ucb' or 'score'")
+    frontier, scores, uncertainties, ucb_scores, allocation_values = _frontier_allocation_inputs(
+        nodes,
+        tau=tau,
+        c_explore=c_explore,
+        allocation_metric=allocation_metric,
+    )
 
     budgets = boltzmann_allocation(
         allocation_values,

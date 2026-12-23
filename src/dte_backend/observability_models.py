@@ -59,6 +59,7 @@ class RunBudgetSnapshotV1(DTEBaseModel):
     entropy_change_threshold: float | None = Field(default=None, ge=0.0)
     entropy_plateau_confirmations: int | None = Field(default=None, ge=1)
     continuation_policy: str | None = None
+    allocation_policy: str | None = None
     t_max: float | None = Field(default=None, ge=0.0)
 
 
@@ -410,6 +411,15 @@ class ControllerTrajectoryRecordV1(DTEBaseModel):
     graph_revision: int | None = Field(default=None, ge=0)
     readiness_transition: str | None = None
     terminal_transition: str | None = None
+    atlas_identity: str | None = None
+    allocation_policy: str | None = None
+    effective_temperature: float | None = Field(default=None, ge=0.0)
+    selection_probabilities: dict[str, float] = Field(default_factory=dict)
+    selection_quantile: float | None = Field(default=None, ge=0.0, lt=1.0)
+    selection_quantile_source: str | None = None
+    selected_parent_node_id: str | None = None
+    values: dict[str, float] = Field(default_factory=dict)
+    realized_returns: dict[str, float] = Field(default_factory=dict)
 
 
 class ContinuationGateObservabilityRecordV1(DTEBaseModel):

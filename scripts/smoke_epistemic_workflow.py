@@ -142,6 +142,7 @@ def main() -> None:
                 ExecutorNodeCandidate(
                     node_id=child_id,
                     claim="the condition works away from the boundary",
+                    rationale="Evaluated the bounded away-from-boundary case and recorded the supporting calculation.",
                     parent_ids=[parent_id],
                     retrospective_method="perform the bounded away-from-boundary calculation",
                     epistemic_change_kind="new_understanding",

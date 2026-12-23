@@ -185,6 +185,7 @@ def test_bounded_runner_trims_allocation_to_remaining_node_slots():
             max_iterations=1,
             allocation_mass_per_iteration=5,
             max_children_per_iteration=5,
+            allocation_policy="batch_quota_compat_v1",
         ),
     )
     initial = [
@@ -198,3 +199,39 @@ def test_bounded_runner_trims_allocation_to_remaining_node_slots():
     assert len(result.nodes) == 4
 
 
+def test_bounded_runner_default_one_action_allocates_one_child_and_recomputes():
+    spec = DTERunSpec(
+        problem="bounded one-action",
+        goal="grant at most one child per iteration and recompute after commit",
+        budget=BudgetSpec(
+            max_committed_search_nodes=4,
+            max_iterations=2,
+            allocation_mass_per_iteration=5,
+            max_children_per_iteration=5,
+        ),
+    )
+    initial = [
+        completed_node(node_id="a", claim="route A"),
+        completed_node(node_id="b", claim="route B"),
+    ]
+
+    result = run_frontier_search(spec, initial, selection_quantiles=[0.1, 0.8])
+
+    assert len(result.traces) == 2
+    assert result.traces[0].allocation_policy == "one_action_boltzmann_v1"
+    assert sum(item.expansion_budget for item in result.traces[0].allocations) == 1
+    assert result.traces[0].selected_parent_node_id is not None
+    assert result.traces[0].atlas_identity
+    assert set(result.traces[0].selection_probabilities) == {"a", "b"}
+    assert result.traces[0].selection_quantile == pytest.approx(0.1)
+
+    first_parent = result.traces[0].selected_parent_node_id
+    second_frontier = [item.node_id for item in result.traces[1].allocations]
+    assert first_parent not in second_frontier
+    assert any(node_id not in {"a", "b"} for node_id in second_frontier)
+    assert result.traces[1].allocation_policy == "one_action_boltzmann_v1"
+    assert sum(item.expansion_budget for item in result.traces[1].allocations) == 1
+    assert result.traces[1].selection_quantile == pytest.approx(0.8)
+    assert len(result.execution_transitions) == 2
+    assert len(result.traces[1].realized_returns) == 1
+    assert len(result.nodes) == 4
